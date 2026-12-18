@@ -1,44 +1,65 @@
 # WhatsBot
 
-Plataforma de atendimento e automação de WhatsApp com React, TypeScript, Express, Baileys 7 e SQLite.
+Plataforma de atendimento e automação de WhatsApp com React, TypeScript, Express, Baileys 7 e PostgreSQL.
 
-## Estado atual do produto
+## Arquitetura atual
 
-- **Provedor WhatsApp:** Baileys 7.2.2 (WhatsApp Web Multi-Device). Não há integração ativa com Meta Cloud API neste runtime.
+- **Provedor WhatsApp:** Baileys 7 (WhatsApp Web Multi-Device). Não há integração ativa com Meta Cloud API neste runtime.
 - **Backend:** Express em processo Node.js único.
 - **Frontend:** React + Vite.
-- **Persistência:** SQLite para dados e `useMultiFileAuthState` para credenciais Baileys.
+- **Persistência principal:** PostgreSQL via Drizzle ORM. Conversas, contatos, mensagens, campanhas, catálogo, automações, configurações, mídia recebida e credenciais Baileys são persistidos no banco.
+- **Autenticação WhatsApp:** `PostgresAuthStateBackend` grava credenciais e Signal Keys na tabela `wa_auth_states`; não depende de disco local persistente.
 - **Tempo real:** Server-Sent Events em `/api/events`.
+- **Mídia recebida:** armazenada em `wa_media_files` e disponibilizada por `GET /api/media/:id` para usuários autenticados.
 - **Identidade:** contatos preservam o JID recebido (PN ou LID); não se deve converter LID em número de telefone por suposição.
 - **Grupos:** mensagens de grupos são explicitamente ignoradas até existir modelo de conversas de grupo.
+
+O antigo serviço SQLite em `src/server/db.ts` e o instalador em `scripts/install-sqlite.mjs` permanecem no repositório como legado/ferramenta local; não são a persistência usada pelo servidor Express atual, que importa `pgRepo`.
 
 ## Requisitos
 
 - Node.js 22.13 ou superior.
-- Um diretório persistente para SQLite e credenciais Baileys.
-- No Render, persistent disks exigem um plano pago. O plano Free não oferece disco persistente; não publicar produção com dados em filesystem efêmero.
+- Banco PostgreSQL acessível pelo servidor.
+- Credenciais Firebase para autenticação dos usuários.
+- `GEMINI_API_KEY` opcional para respostas generativas. As respostas sobre preço, estoque e catálogo são primeiro resolvidas com os dados reais do PostgreSQL; o modelo não deve inventar valores comerciais.
 
 ## Configuração
 
-Variáveis principais:
+Copie `.env.example` para `.env` e preencha as variáveis:
 
 | Variável | Uso |
 |---|---|
 | `PORT` | Porta HTTP (Render injeta automaticamente) |
 | `NODE_ENV` | `production` para servir `dist/` |
-| `SQLITE_STORAGE_DIR` | Diretório persistente do SQLite |
-| `JWT_SECRET` | Segredo privado de assinatura JWT; definir no ambiente de produção |
-| `GEMINI_API_KEY` | Opcional; habilita respostas de IA |
-| `APP_URL` | URL pública usada em integrações |
+| `SQL_HOST` | Host do PostgreSQL |
+| `SQL_USER` | Usuário de runtime do PostgreSQL |
+| `SQL_PASSWORD` | Senha de runtime do PostgreSQL |
+| `SQL_DB_NAME` | Nome do banco PostgreSQL |
+| `SQL_ADMIN_USER` | Usuário administrativo usado somente pelo Drizzle Kit para aplicar/atualizar o schema |
+| `SQL_ADMIN_PASSWORD` | Senha administrativa usada somente pelo Drizzle Kit |
+| `JWT_SECRET` | Segredo de aplicação, quando aplicável; nunca versionar |
+| `GEMINI_API_KEY` | Opcional; habilita respostas generativas |
+| `APP_URL` | URL pública da aplicação |
 
-Nunca versionar segredos, credenciais Baileys ou arquivos SQLite.
+Nunca versionar segredos, tokens Firebase, credenciais Baileys ou arquivos de banco.
+
+## Preparar o banco
+
+O schema de produção está em `src/db/schema.ts`. Depois de configurar as credenciais administrativas em ambiente seguro, revise e aplique o schema:
+
+```bash
+npm install
+npm run db:push
+```
+
+Não execute alterações de schema em produção sem backup e revisão do diff apresentado pelo Drizzle Kit. O usuário de runtime (`SQL_USER`) deve ter somente as permissões necessárias para operar as tabelas; não precisa ser o usuário administrativo.
 
 ## Comandos
 
 ```bash
-npm ci --include=dev
+npm install
 npm run dev       # servidor Express + Vite
-npm test          # testes unitários de identidade PN/LID
+npm test          # testes unitários
 npm run lint      # TypeScript
 npm run build     # frontend de produção
 npm start         # servidor Express de produção
@@ -49,7 +70,7 @@ npm start         # servidor Express de produção
 1. A versão do pacote Baileys **não** é a versão do protocolo WhatsApp Web. Não passar `[7, 2, 2]` à opção `version`; deixar a Baileys usar a versão Web embutida, salvo atualização deliberada e validada.
 2. `creds.update` deve persistir imediatamente com `saveCreds()`.
 3. Deploy, restart técnico, timeout e substituição de socket encerram o transporte com `socket.end(error)`; não chamar `logout()`.
-4. `logout()` e remoção de `creds.json` só podem ocorrer em desconexão explícita solicitada pelo usuário ou sessão invalidada pelo WhatsApp.
+4. `logout()` e remoção de credenciais só podem ocorrer em desconexão explícita solicitada pelo usuário ou sessão invalidada pelo WhatsApp.
 5. Apenas o socket que continua registrado no Map da instância pode alterar o estado ou processar eventos.
 6. Deve existir no máximo uma tentativa de conexão ativa por instância.
 7. QR, conexão e erro são comunicados por SSE; a rota HTTP de conexão apenas inicia a tentativa e responde `202`.
@@ -57,27 +78,27 @@ npm start         # servidor Express de produção
 9. Persistir o ID retornado por `sendMessage()` e correlacionar `messages.update` com esse ID.
 10. PN e LID são endereços distintos. Preservar o JID original e usar `remoteJidAlt` apenas como alias quando fornecido.
 
-## Persistência e deploy
+## Campanhas e automações
 
-- SQLite e diretórios de autenticação devem estar no mesmo volume persistente.
-- Não usar Render Free para produção com este desenho: o plano não suporta persistent disk.
-- `render.yaml` fixa Node 22.13, executa `npm ci --include=dev`, TypeScript e build.
-- O deploy Vercel deste repositório valida o frontend Vite; ele não comprova que o backend Express está executando no Render.
+- Campanhas são aceitas por HTTP e executadas em segundo plano pelo `CampaignWorker`; somente contatos com `optInStatus = OPT_IN` entram no público.
+- O worker aplica intervalo configurável e jitter entre mensagens, atualiza o progresso e oferece cancelamento.
+- O estado da campanha é persistido no PostgreSQL, mas a fila em execução ainda é local ao processo. Uma interrupção não é retomada automaticamente: revise os resultados antes de iniciar novamente para evitar duplicidade.
+- Respostas de catálogo e preço são fundamentadas nos produtos cadastrados, incluindo preço e disponibilidade.
+
+## Deploy no Render
+
+O serviço pode operar sem disco persistente porque a autenticação Baileys e os arquivos de mídia usam PostgreSQL. Configure no painel do Render os valores de `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD` e `SQL_DB_NAME`, além das credenciais Firebase necessárias. O plano Free pode suspender serviços inativos; isso não substitui a necessidade de um PostgreSQL persistente e disponível.
+
+O deploy Vercel deste repositório valida o frontend Vite; ele não comprova que o backend Express está executando.
 
 ## Verificações automáticas
 
-O GitHub Actions executa:
-1. `npm ci`
-2. `npm test`
-3. `npm run lint`
-4. `npm run build`
+O GitHub Actions executa instalação, testes, verificação TypeScript e build. A aprovação desses passos não substitui homologação real do pareamento, reconexão, envio, recibos, mídia e persistência no ambiente Render.
 
-A aprovação desses passos não substitui homologação real do pareamento, reconexão, envio, recibos e persistência no serviço Render.
+## Limitações conhecidas
 
-## Limitações conhecidas a resolver
-
-- Homologação de conexão e restauração de sessão em Render ainda precisa de logs/runtime reais.
+- Homologação de conexão e restauração de sessão em ambiente Render ainda precisa de logs/runtime reais.
 - Conversas de grupo ainda não são suportadas.
 - Emissão e autenticação por API key estão desabilitadas até a implementação completa; integrações devem usar um JWT de sessão.
-- A fila de campanhas ainda precisa de persistência, idempotência e retomada após reinício.
-- O mecanismo de automações deve ser alinhado às ações realmente implementadas.
+- A fila de campanhas não oferece retomada automática com checkpoint por destinatário; não reinicie uma campanha interrompida sem revisar as mensagens já registradas.
+- Nem todos os gatilhos e ações exibidos pela interface de automações têm execução implementada; valide cada fluxo antes de ativá-lo em produção.
