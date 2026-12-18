@@ -31,6 +31,9 @@ export function filterEligibleCampaignContacts(contacts: Contact[], targetTags: 
   return contacts.filter(
     (c) =>
       c.optInStatus === 'OPT_IN' &&
+      Boolean(c.optInDate) &&
+      Boolean(c.optInSource?.trim()) &&
+      c.optInSource.trim().toLowerCase() !== 'whatsapp inbound' &&
       (targetTags.length === 0 || targetTags.some((tag) => c.tags.includes(tag))),
   );
 }
