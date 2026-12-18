@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   BufferJSON,
   initAuthCreds,
@@ -13,6 +14,10 @@ import {
   type SignalKeyStore
 } from '@whiskeysockets/baileys';
 import type { BaileysLogger } from './types';
+
+const require = createRequire(import.meta.url);
+const getDatabaseSync = (): typeof import('node:sqlite').DatabaseSync =>
+  (require('node:sqlite') as typeof import('node:sqlite')).DatabaseSync;
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z0-9_-]{2,80}$/;
 export const CREDS_ENTRY_KEY = '__creds__';
@@ -150,7 +155,8 @@ export class AuthStorage {
 
     let probe: DatabaseSync | null = null;
     try {
-      probe = new DatabaseSync(dbPath);
+      const SqliteDatabase = getDatabaseSync();
+      probe = new SqliteDatabase(dbPath);
       const tableCheck = probe
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='creds'")
         .get() as { name?: string } | undefined;
