@@ -379,6 +379,9 @@ app.post('/api/conversations/:id/status', requirePermission('contacts', 'write')
     const updated = await pgRepo.updateConversation(req.params.id, { status });
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
+    if (status === 'closed') {
+      void crmOrchestrator.dispatchWebhooks('conversation.closed', updated);
+    }
     res.json(updated);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update conversation status' });
@@ -446,6 +449,7 @@ app.post('/api/contacts', requirePermission('contacts', 'write'), async (req, re
       optInStatus,
     });
     eventBus.broadcast('contact.created', contact);
+    void crmOrchestrator.dispatchWebhooks('contact.created', contact);
     res.status(201).json(contact);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create contact' });
@@ -486,6 +490,9 @@ app.post('/api/contacts/import', requirePermission('contacts', 'write'), async (
       }
     }
     await pgRepo.addLog('info', 'crm', `${created.length} contatos importados via CSV.`);
+    for (const contact of created) {
+      void crmOrchestrator.dispatchWebhooks('contact.created', contact);
+    }
     res.json({ importedCount: created.length, contacts: created });
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to import contacts' });
