@@ -4,7 +4,7 @@ const STOP_WORDS = new Set([
   'a', 'as', 'o', 'os', 'um', 'uma', 'de', 'do', 'da', 'dos', 'das',
   'por', 'para', 'com', 'e', 'é', 'em', 'no', 'na', 'nos', 'nas',
   'quanto', 'custa', 'preco', 'valor', 'produto', 'produtos', 'catalogo',
-  'tem', 'ter', 'quero', 'saber', 'qual', 'quais', 'me', 'informe'
+  'tem', 'ter', 'quero', 'saber', 'qual', 'quais', 'me', 'informe', 'plano', 'kit', 'pacote', 'assinatura'
 ]);
 
 function normalize(value: string): string {
