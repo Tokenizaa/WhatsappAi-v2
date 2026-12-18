@@ -29,6 +29,7 @@ import { aiService } from './src/server/ai-service.ts';
 import { CampaignWorker } from './src/server/campaign-worker.ts';
 import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
+import { canAccessAssignedRecord } from './src/server/auth-helpers.ts';
 import type { SystemSettings, UserRole } from './src/types/index.ts';
 
 const app = express();
@@ -372,9 +373,13 @@ app.post('/api/campaigns/:id/cancel', requirePermission('campaigns', 'write'), a
 });
 
 // --- Conversations ---
-app.get('/api/conversations', async (_req, res) => {
+app.get('/api/conversations', async (req: AuthRequest, res) => {
   try {
-    res.json(await pgRepo.getConversations());
+    const conversations = await pgRepo.getConversations();
+    const visible = req.auth?.user
+      ? conversations.filter((conversation) => canAccessAssignedRecord(req.auth!.user, conversation.assignedAgentId))
+      : [];
+    res.json(visible);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load conversations' });
   }
@@ -393,6 +398,15 @@ app.get('/api/conversations/:id', async (req, res) => {
 app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write'), async (req, res) => {
   try {
     const { agentId, agentName } = req.body;
+    const existing = await pgRepo.getConversation(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
+    const currentUser = req.auth!.user;
+    if (!canAccessAssignedRecord(currentUser, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
+    if (currentUser.role === 'agent' && String(agentId) !== currentUser.id) {
+      return res.status(403).json({ error: 'Atendentes só podem assumir conversas para si mesmos.' });
+    }
     const updated = await pgRepo.updateConversation(req.params.id, {
       assignedAgentId: agentId,
       assignedAgentName: agentName,
@@ -408,6 +422,11 @@ app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write')
 app.post('/api/conversations/:id/status', requirePermission('contacts', 'write'), async (req, res) => {
   try {
     const { status } = req.body;
+    const existing = await pgRepo.getConversation(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
     const updated = await pgRepo.updateConversation(req.params.id, { status });
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
@@ -532,9 +551,13 @@ app.post('/api/contacts/import', requirePermission('contacts', 'write'), async (
 });
 
 // --- CRM Leads ---
-app.get('/api/leads', async (_req, res) => {
+app.get('/api/leads', async (req: AuthRequest, res) => {
   try {
-    res.json(await pgRepo.getLeads());
+    const leads = await pgRepo.getLeads();
+    const visible = req.auth?.user
+      ? leads.filter((lead) => canAccessAssignedRecord(req.auth!.user, lead.assignedAgentId))
+      : [];
+    res.json(visible);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load leads' });
   }
