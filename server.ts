@@ -577,7 +577,7 @@ app.get('/api/leads', async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/leads', requirePermission('leads', 'write'), async (req, res) => {
+app.post('/api/leads', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
     const {
       title,
@@ -597,6 +597,9 @@ app.post('/api/leads', requirePermission('leads', 'write'), async (req, res) => 
     if (!title || !stageId) {
       return res.status(400).json({ error: 'Título e etapa do funil são obrigatórios' });
     }
+    const actor = req.auth!.user;
+    const effectiveAssignedAgentId = actor.role === 'agent' ? actor.id : assignedAgentId;
+    const effectiveAssignedAgentName = actor.role === 'agent' ? actor.name : assignedAgentName;
     const lead = await pgRepo.createLead({
       title,
       stageId,
@@ -609,8 +612,8 @@ app.post('/api/leads', requirePermission('leads', 'write'), async (req, res) => 
       tags,
       productId,
       productName,
-      assignedAgentId,
-      assignedAgentName,
+      assignedAgentId: effectiveAssignedAgentId,
+      assignedAgentName: effectiveAssignedAgentName,
     });
     eventBus.broadcast('lead.created', lead);
     void crmOrchestrator.dispatchWebhooks('lead.created', lead);
@@ -620,8 +623,16 @@ app.post('/api/leads', requirePermission('leads', 'write'), async (req, res) => 
   }
 });
 
-app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req, res) => {
+app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
+    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
+    if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
+    }
+    if (req.auth!.user.role === 'agent' && req.body.assignedAgentId !== undefined && String(req.body.assignedAgentId) !== req.auth!.user.id) {
+      return res.status(403).json({ error: 'Atendentes não podem transferir leads para outros usuários.' });
+    }
     const updated = await pgRepo.updateLead(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: 'Lead não encontrado' });
     eventBus.broadcast('lead.updated', updated);
@@ -631,8 +642,13 @@ app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req, res) 
   }
 });
 
-app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req, res) => {
+app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
+    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
+    if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
+    }
     const { stageId } = req.body;
     if (!stageId) return res.status(400).json({ error: 'stageId é obrigatório' });
     const lead = await pgRepo.moveLeadStage(req.params.id, stageId);
@@ -645,8 +661,13 @@ app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req,
   }
 });
 
-app.delete('/api/leads/:id', requirePermission('leads', 'write'), async (req, res) => {
+app.delete('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
+    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
+    if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
+    }
     const success = await pgRepo.deleteLead(req.params.id);
     if (!success) return res.status(404).json({ error: 'Lead não encontrado' });
     res.json({ message: 'Lead excluído com sucesso' });
