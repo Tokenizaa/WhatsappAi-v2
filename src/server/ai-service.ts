@@ -50,10 +50,10 @@ export class AIService {
       return 'Olá! Tudo bem? Sou o assistente virtual da WA Connect. Como posso te ajudar hoje com automações e atendimento via WhatsApp?';
     }
     if (lower.includes('demonstração') || lower.includes('demo') || lower.includes('apresentação')) {
-      return 'Com certeza! Posso agendar uma demonstração completa do CRM Kanban e do Baileys para seu time. Qual o melhor horário para você?';
+      return 'Posso explicar como funciona e encaminhar sua solicitação para a equipe. Qual aspecto você gostaria de conhecer primeiro?';
     }
 
-    return `Agradeço seu contato! Registrei sua mensagem: "${userMessage}". Um de nossos especialistas já está analisando sua solicitação para dar continuidade ao atendimento.`;
+    return 'Obrigado pelo contato! Não consegui identificar uma resposta segura para essa pergunta. Você pode reformular ou pedir para falar com um atendente humano.';
   }
 }
 
