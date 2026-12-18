@@ -1,0 +1,29 @@
+
+CREATE TABLE IF NOT EXISTS public.whatsbot_agents(id TEXT PRIMARY KEY,project_id TEXT NOT NULL DEFAULT 'whatsbot',name TEXT NOT NULL,title TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN('executive','manager','specialist')),department TEXT NOT NULL,reports_to TEXT REFERENCES public.whatsbot_agents(id) ON DELETE SET NULL,status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','paused','archived')),adapter TEXT NOT NULL DEFAULT 'gemini_api',model TEXT NOT NULL DEFAULT 'gemini-2.5-flash',instructions TEXT NOT NULL DEFAULT '',soul TEXT NOT NULL DEFAULT '',heartbeat_enabled BOOLEAN NOT NULL DEFAULT FALSE,monthly_budget_usd NUMERIC(10,2) NOT NULL DEFAULT 0,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS whatsbot_agents_project_idx ON public.whatsbot_agents(project_id);
+CREATE TABLE IF NOT EXISTS public.whatsbot_agent_tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL DEFAULT 'whatsbot',title TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'todo',priority TEXT NOT NULL DEFAULT 'medium',agent_id TEXT REFERENCES public.whatsbot_agents(id) ON DELETE SET NULL,created_by_agent_id TEXT REFERENCES public.whatsbot_agents(id) ON DELETE SET NULL,parent_task_id TEXT REFERENCES public.whatsbot_agent_tasks(id) ON DELETE SET NULL,goal TEXT NOT NULL DEFAULT '',result TEXT NOT NULL DEFAULT '',blocked_reason TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS whatsbot_agent_tasks_project_idx ON public.whatsbot_agent_tasks(project_id,status,priority);
+CREATE TABLE IF NOT EXISTS public.whatsbot_agent_runs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL DEFAULT 'whatsbot',task_id TEXT NOT NULL REFERENCES public.whatsbot_agent_tasks(id) ON DELETE CASCADE,agent_id TEXT NOT NULL REFERENCES public.whatsbot_agents(id) ON DELETE RESTRICT,status TEXT NOT NULL,model TEXT NOT NULL,output TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),finished_at TIMESTAMPTZ);
+CREATE INDEX IF NOT EXISTS whatsbot_agent_runs_project_idx ON public.whatsbot_agent_runs(project_id,started_at DESC);
+INSERT INTO public.whatsbot_agents(id,project_id,name,title,role,department,reports_to,instructions,soul) VALUES
+('wb-ceo','whatsbot','Alex','CEO · Chief Executive Officer','executive','Direção',NULL,'Recebe objetivos do fundador, propõe estratégia, distribui frentes aos diretores, acompanha entregas e escala riscos. Ações irreversíveis, gastos e mudanças de produção exigem aprovação humana.','Visão global, prioridades, coordenação e prestação de contas ao fundador.'),
+('wb-cto','whatsbot','Morgan','CTO · Tecnologia','manager','Tecnologia','wb-ceo','Lidera arquitetura, engenharia, segurança, qualidade e infraestrutura. Decompõe demandas e revisa entregas.','Integridade técnica e confiabilidade.'),
+('wb-coo','whatsbot','Taylor','COO · Operações','manager','Operações','wb-ceo','Lidera suporte, processos, automações e monitoramento.','Eficiência operacional.'),
+('wb-cpo','whatsbot','Jordan','CPO · Produto','manager','Produto','wb-ceo','Lidera visão, roadmap, requisitos, pesquisa, UX e métricas.','Coerência e valor do produto.'),
+('wb-cmo','whatsbot','Casey','CMO · Marketing','manager','Marketing','wb-ceo','Lidera posicionamento, conteúdo, aquisição e campanhas.','Demanda e comunicação.'),
+('wb-cro','whatsbot','Riley','CRO · Comercial','manager','Comercial','wb-ceo','Lidera vendas, prospecção, demonstrações e parcerias.','Receita e pipeline.'),
+('wb-cfo','whatsbot','Avery','CFO · Financeiro','manager','Financeiro','wb-ceo','Lidera orçamento, custos e indicadores financeiros.','Disciplina financeira.'),
+('wb-backend','whatsbot','Drew','Engenheiro Backend','specialist','Tecnologia','wb-cto','Implementa APIs, serviços, integrações e persistência.','Backend e dados.'),
+('wb-frontend','whatsbot','Quinn','Engenheiro Frontend','specialist','Tecnologia','wb-cto','Implementa interfaces React acessíveis e responsivas.','Frontend e UX.'),
+('wb-qa','whatsbot','Blake','QA e Segurança','specialist','Tecnologia','wb-cto','Testa fluxos, reproduz bugs e valida segurança com evidências.','Qualidade e segurança.'),
+('wb-devops','whatsbot','Cameron','DevOps e Infraestrutura','specialist','Tecnologia','wb-cto','Cuida de CI/CD, observabilidade e disponibilidade.','Confiabilidade.'),
+('wb-support','whatsbot','Emerson','Suporte e Sucesso do Cliente','specialist','Operações','wb-coo','Analisa suporte, documentação e melhoria do atendimento.','Suporte.'),
+('wb-process','whatsbot','Finley','Processos e Automação','specialist','Operações','wb-coo','Mapeia processos e propõe automações auditáveis.','Processos.'),
+('wb-research','whatsbot','Harper','Pesquisa de Produto','specialist','Produto','wb-cpo','Pesquisa usuários, mercado e oportunidades.','Discovery.'),
+('wb-ux','whatsbot','Parker','UX e Design','specialist','Produto','wb-cpo','Desenha fluxos, protótipos e critérios de usabilidade.','UX.'),
+('wb-content','whatsbot','Reese','Conteúdo e Comunicação','specialist','Marketing','wb-cmo','Produz conteúdo alinhado ao posicionamento.','Comunicação.'),
+('wb-growth','whatsbot','Skyler','Aquisição e Growth','specialist','Marketing','wb-cmo','Planeja aquisição, funis e experimentos mensuráveis.','Growth.'),
+('wb-sales','whatsbot','Dakota','Vendas e Prospecção','specialist','Comercial','wb-cro','Qualifica oportunidades e prepara demonstrações.','Vendas consultivas.'),
+('wb-partnerships','whatsbot','Sage','Parcerias','specialist','Comercial','wb-cro','Mapeia parceiros e estrutura propostas.','Alianças.'),
+('wb-finops','whatsbot','Robin','FinOps e Indicadores','specialist','Financeiro','wb-cfo','Monitora custos, orçamento e projeções; não executa pagamentos.','Custos e indicadores.')
+ON CONFLICT(id) DO NOTHING;

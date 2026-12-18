@@ -11,7 +11,7 @@ import { AutomationsView } from './components/AutomationsView';
 import { ChatbotView } from './components/ChatbotView';
 import { WebhooksView } from './components/WebhooksView';
 import { SdkDocsView } from './components/SdkDocsView';
-import { UsersView } from './components/UsersView';
+import { UsersView } from './components/UsersView';\nimport { AgentsView } from './components/AgentsView';
 import { LogsView } from './components/LogsView';
 import { SettingsView } from './components/SettingsView';
 import { CatalogView } from './components/CatalogView';
@@ -614,7 +614,7 @@ export default function App() {
         <SdkDocsView />
       )}
 
-      {activeTab === 'users' && (
+      {activeTab === 'agents' && <AgentsView />}\n      {activeTab === 'users' && (
         <UsersView
           users={users}
           currentUser={authState.user}

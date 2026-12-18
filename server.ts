@@ -25,7 +25,7 @@ import {
 import { EventBus } from './src/server/whatsapp/observability.ts';
 import { WhatsAppProvider } from './src/server/whatsapp/whatsapp-provider.ts';
 import { createWhatsAppApiRouter } from './src/server/whatsapp/api-adapter.ts';
-import { aiService } from './src/server/ai-service.ts';
+import { aiService } from './src/server/ai-service.ts';\nimport { pool } from './src/db/index.ts';
 import { CampaignWorker } from './src/server/campaign-worker.ts';
 import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
@@ -890,7 +890,732 @@ app.get('/api/webhooks/logs', async (_req, res) => {
   }
 });
 
-// --- Analytics ---
+
+/* Project-scoped AI agent organization */
+app.get('/api/agents',async(_req,res)=>{try{const q=await pool.query("SELECT * FROM public.whatsbot_agents WHERE project_id='whatsbot' ORDER BY CASE role WHEN 'executive' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END,department,title");res.json(q.rows);}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar agentes. Aplique a migração 0012.'});}});
+app.post('/api/agents',requirePermission('users','write'),async(req,res)=>{try{const b=req.body||{};if(!b.name||!b.title||!['manager','specialist'].includes(b.role))return res.status(400).json({error:'Nome, cargo e papel válido são obrigatórios.'});const id='agent-'+crypto.randomUUID();const q=await pool.query("INSERT INTO public.whatsbot_agents(id,project_id,name,title,role,department,reports_to,instructions,soul,model) VALUES($1,'whatsbot',$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",[id,b.name,b.title,b.role,b.department||'Geral',b.reports_to||null,b.instructions||'',b.soul||'',b.model||'gemini-2.5-flash']);res.status(201).json(q.rows[0]);}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao criar agente.'});}});
+app.put('/api/agents/:id',requirePermission('users','write'),async(req,res)=>{try{const b=req.body||{};const cur=await pool.query("SELECT * FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot'",[req.params.id]);if(!cur.rowCount)return res.status(404).json({error:'Agente não encontrado.'});const parent=b.reports_to===undefined?cur.rows[0].reports_to:b.reports_to;if(req.params.id==='wb-ceo'&&parent)return res.status(400).json({error:'CEO é a raiz.'});if(parent===req.params.id)return res.status(400).json({error:'Hierarquia cíclica.'});if(parent){const p=await pool.query("SELECT id FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot'",[parent]);if(!p.rowCount)return res.status(400).json({error:'Gestor não encontrado.'});const cyc=await pool.query("WITH RECURSIVE c AS (SELECT id,reports_to FROM public.whatsbot_agents WHERE id=$1 UNION ALL SELECT a.id,a.reports_to FROM public.whatsbot_agents a JOIN c ON a.id=c.reports_to WHERE a.project_id='whatsbot') SELECT 1 FROM c WHERE id=$2",[parent,req.params.id]);if(cyc.rowCount)return res.status(400).json({error:'Essa alteração criaria um ciclo.'});}const fields=['name','title','department','status','model','instructions','soul','heartbeat_enabled'];const v:any[]=[];const s:string[]=[];for(const k of fields)if(b[k]!==undefined){v.push(b[k]);s.push(k+'=
+app.get('/api/analytics', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAnalyticsSummary());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
+  }
+});
+
+// --- Users & Team ---
+app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getUsers());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- System Settings ---
+app.get('/api/settings', requirePermission('settings', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getSettings());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar configurações' });
+  }
+});
+
+app.put('/api/settings', requirePermission('settings', 'write'), async (req, res) => {
+  try {
+    const body = req.body as Partial<SystemSettings>;
+    const updates: Partial<SystemSettings> = {};
+    if (body.orgName !== undefined) {
+      if (typeof body.orgName !== 'string' || !body.orgName.trim() || body.orgName.trim().length > 120) {
+        return res.status(400).json({ error: 'Nome da organização inválido.' });
+      }
+      updates.orgName = body.orgName.trim();
+    }
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || !body.timezone.trim()) {
+        return res.status(400).json({ error: 'Fuso horário inválido.' });
+      }
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: body.timezone.trim() });
+      } catch {
+        return res.status(400).json({ error: 'Fuso horário não reconhecido.' });
+      }
+      updates.timezone = body.timezone.trim();
+    }
+    if (body.campaignDelayMs !== undefined) {
+      const delay = Number(body.campaignDelayMs);
+      if (!Number.isInteger(delay) || delay < 1000 || delay > 60000) {
+        return res.status(400).json({ error: 'O intervalo de campanha deve estar entre 1.000 e 60.000 ms.' });
+      }
+      updates.campaignDelayMs = delay;
+    }
+    const settings = await pgRepo.updateSettings(updates);
+    await pgRepo.addLog('info', 'auth', `Configurações do sistema atualizadas por ${(req as AuthRequest).auth?.user.email || 'usuário'}`);
+    res.json(settings);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao salvar configurações' });
+  }
+});
+
+// --- API Keys ---
+app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getApiKeys());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load API keys' });
+  }
+});
+
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: AuthRequest, res) => {
+  try {
+    if (req.auth?.user.id.startsWith('apikey:')) {
+      return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
+    }
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
+    }
+    const created = await pgRepo.createApiKey({
+      name: name.trim(),
+      // Until per-route scopes are enforced consistently, issue only explicit
+      // full-access integration keys rather than implying narrower permissions.
+      permissions: ['*'],
+      createdByUserId: req.auth?.dbUser?.id,
+    });
+    await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao criar chave de API.' });
+  }
+});
+
+app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteApiKey(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Chave não encontrada' });
+    res.json({ message: 'Chave removida com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete API key' });
+  }
+});
+
+// --- Logs ---
+app.get('/api/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
+  }
+});
+
+// ==========================================
+// VITE DEV SERVER OR STATIC ASSETS
+// ==========================================
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
+        isProduction ? 'production' : 'development'
+      } mode`,
+    );
+    void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram marcadas como canceladas para evitar reenvio automático.`);
+    }).catch((err) => {
+      console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
+    });
+    void whatsappProvider.start().catch((err) => {
+      console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
+    });
+  });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`[WhatsBot] Received ${signal}; closing sockets without logging out...`);
+    await whatsappProvider.stop().catch(() => undefined);
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[WhatsBot] Startup failed:', err);
+});
++v.length);}v.push(parent);s.push('reports_to=
+app.get('/api/analytics', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAnalyticsSummary());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
+  }
+});
+
+// --- Users & Team ---
+app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getUsers());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- System Settings ---
+app.get('/api/settings', requirePermission('settings', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getSettings());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar configurações' });
+  }
+});
+
+app.put('/api/settings', requirePermission('settings', 'write'), async (req, res) => {
+  try {
+    const body = req.body as Partial<SystemSettings>;
+    const updates: Partial<SystemSettings> = {};
+    if (body.orgName !== undefined) {
+      if (typeof body.orgName !== 'string' || !body.orgName.trim() || body.orgName.trim().length > 120) {
+        return res.status(400).json({ error: 'Nome da organização inválido.' });
+      }
+      updates.orgName = body.orgName.trim();
+    }
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || !body.timezone.trim()) {
+        return res.status(400).json({ error: 'Fuso horário inválido.' });
+      }
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: body.timezone.trim() });
+      } catch {
+        return res.status(400).json({ error: 'Fuso horário não reconhecido.' });
+      }
+      updates.timezone = body.timezone.trim();
+    }
+    if (body.campaignDelayMs !== undefined) {
+      const delay = Number(body.campaignDelayMs);
+      if (!Number.isInteger(delay) || delay < 1000 || delay > 60000) {
+        return res.status(400).json({ error: 'O intervalo de campanha deve estar entre 1.000 e 60.000 ms.' });
+      }
+      updates.campaignDelayMs = delay;
+    }
+    const settings = await pgRepo.updateSettings(updates);
+    await pgRepo.addLog('info', 'auth', `Configurações do sistema atualizadas por ${(req as AuthRequest).auth?.user.email || 'usuário'}`);
+    res.json(settings);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao salvar configurações' });
+  }
+});
+
+// --- API Keys ---
+app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getApiKeys());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load API keys' });
+  }
+});
+
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: AuthRequest, res) => {
+  try {
+    if (req.auth?.user.id.startsWith('apikey:')) {
+      return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
+    }
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
+    }
+    const created = await pgRepo.createApiKey({
+      name: name.trim(),
+      // Until per-route scopes are enforced consistently, issue only explicit
+      // full-access integration keys rather than implying narrower permissions.
+      permissions: ['*'],
+      createdByUserId: req.auth?.dbUser?.id,
+    });
+    await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao criar chave de API.' });
+  }
+});
+
+app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteApiKey(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Chave não encontrada' });
+    res.json({ message: 'Chave removida com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete API key' });
+  }
+});
+
+// --- Logs ---
+app.get('/api/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
+  }
+});
+
+// ==========================================
+// VITE DEV SERVER OR STATIC ASSETS
+// ==========================================
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
+        isProduction ? 'production' : 'development'
+      } mode`,
+    );
+    void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram marcadas como canceladas para evitar reenvio automático.`);
+    }).catch((err) => {
+      console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
+    });
+    void whatsappProvider.start().catch((err) => {
+      console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
+    });
+  });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`[WhatsBot] Received ${signal}; closing sockets without logging out...`);
+    await whatsappProvider.stop().catch(() => undefined);
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[WhatsBot] Startup failed:', err);
+});
++v.length,'updated_at=NOW()');v.push(req.params.id);s.push('id=
+app.get('/api/analytics', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAnalyticsSummary());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
+  }
+});
+
+// --- Users & Team ---
+app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getUsers());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- System Settings ---
+app.get('/api/settings', requirePermission('settings', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getSettings());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar configurações' });
+  }
+});
+
+app.put('/api/settings', requirePermission('settings', 'write'), async (req, res) => {
+  try {
+    const body = req.body as Partial<SystemSettings>;
+    const updates: Partial<SystemSettings> = {};
+    if (body.orgName !== undefined) {
+      if (typeof body.orgName !== 'string' || !body.orgName.trim() || body.orgName.trim().length > 120) {
+        return res.status(400).json({ error: 'Nome da organização inválido.' });
+      }
+      updates.orgName = body.orgName.trim();
+    }
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || !body.timezone.trim()) {
+        return res.status(400).json({ error: 'Fuso horário inválido.' });
+      }
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: body.timezone.trim() });
+      } catch {
+        return res.status(400).json({ error: 'Fuso horário não reconhecido.' });
+      }
+      updates.timezone = body.timezone.trim();
+    }
+    if (body.campaignDelayMs !== undefined) {
+      const delay = Number(body.campaignDelayMs);
+      if (!Number.isInteger(delay) || delay < 1000 || delay > 60000) {
+        return res.status(400).json({ error: 'O intervalo de campanha deve estar entre 1.000 e 60.000 ms.' });
+      }
+      updates.campaignDelayMs = delay;
+    }
+    const settings = await pgRepo.updateSettings(updates);
+    await pgRepo.addLog('info', 'auth', `Configurações do sistema atualizadas por ${(req as AuthRequest).auth?.user.email || 'usuário'}`);
+    res.json(settings);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao salvar configurações' });
+  }
+});
+
+// --- API Keys ---
+app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getApiKeys());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load API keys' });
+  }
+});
+
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: AuthRequest, res) => {
+  try {
+    if (req.auth?.user.id.startsWith('apikey:')) {
+      return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
+    }
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
+    }
+    const created = await pgRepo.createApiKey({
+      name: name.trim(),
+      // Until per-route scopes are enforced consistently, issue only explicit
+      // full-access integration keys rather than implying narrower permissions.
+      permissions: ['*'],
+      createdByUserId: req.auth?.dbUser?.id,
+    });
+    await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao criar chave de API.' });
+  }
+});
+
+app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteApiKey(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Chave não encontrada' });
+    res.json({ message: 'Chave removida com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete API key' });
+  }
+});
+
+// --- Logs ---
+app.get('/api/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
+  }
+});
+
+// ==========================================
+// VITE DEV SERVER OR STATIC ASSETS
+// ==========================================
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
+        isProduction ? 'production' : 'development'
+      } mode`,
+    );
+    void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram marcadas como canceladas para evitar reenvio automático.`);
+    }).catch((err) => {
+      console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
+    });
+    void whatsappProvider.start().catch((err) => {
+      console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
+    });
+  });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`[WhatsBot] Received ${signal}; closing sockets without logging out...`);
+    await whatsappProvider.stop().catch(() => undefined);
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[WhatsBot] Startup failed:', err);
+});
++v.length);v.push('whatsbot');s.push('project_id=
+app.get('/api/analytics', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAnalyticsSummary());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
+  }
+});
+
+// --- Users & Team ---
+app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getUsers());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- System Settings ---
+app.get('/api/settings', requirePermission('settings', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getSettings());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar configurações' });
+  }
+});
+
+app.put('/api/settings', requirePermission('settings', 'write'), async (req, res) => {
+  try {
+    const body = req.body as Partial<SystemSettings>;
+    const updates: Partial<SystemSettings> = {};
+    if (body.orgName !== undefined) {
+      if (typeof body.orgName !== 'string' || !body.orgName.trim() || body.orgName.trim().length > 120) {
+        return res.status(400).json({ error: 'Nome da organização inválido.' });
+      }
+      updates.orgName = body.orgName.trim();
+    }
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || !body.timezone.trim()) {
+        return res.status(400).json({ error: 'Fuso horário inválido.' });
+      }
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: body.timezone.trim() });
+      } catch {
+        return res.status(400).json({ error: 'Fuso horário não reconhecido.' });
+      }
+      updates.timezone = body.timezone.trim();
+    }
+    if (body.campaignDelayMs !== undefined) {
+      const delay = Number(body.campaignDelayMs);
+      if (!Number.isInteger(delay) || delay < 1000 || delay > 60000) {
+        return res.status(400).json({ error: 'O intervalo de campanha deve estar entre 1.000 e 60.000 ms.' });
+      }
+      updates.campaignDelayMs = delay;
+    }
+    const settings = await pgRepo.updateSettings(updates);
+    await pgRepo.addLog('info', 'auth', `Configurações do sistema atualizadas por ${(req as AuthRequest).auth?.user.email || 'usuário'}`);
+    res.json(settings);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao salvar configurações' });
+  }
+});
+
+// --- API Keys ---
+app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getApiKeys());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load API keys' });
+  }
+});
+
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: AuthRequest, res) => {
+  try {
+    if (req.auth?.user.id.startsWith('apikey:')) {
+      return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
+    }
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
+    }
+    const created = await pgRepo.createApiKey({
+      name: name.trim(),
+      // Until per-route scopes are enforced consistently, issue only explicit
+      // full-access integration keys rather than implying narrower permissions.
+      permissions: ['*'],
+      createdByUserId: req.auth?.dbUser?.id,
+    });
+    await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao criar chave de API.' });
+  }
+});
+
+app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteApiKey(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Chave não encontrada' });
+    res.json({ message: 'Chave removida com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete API key' });
+  }
+});
+
+// --- Logs ---
+app.get('/api/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
+  }
+});
+
+// ==========================================
+// VITE DEV SERVER OR STATIC ASSETS
+// ==========================================
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
+        isProduction ? 'production' : 'development'
+      } mode`,
+    );
+    void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram marcadas como canceladas para evitar reenvio automático.`);
+    }).catch((err) => {
+      console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
+    });
+    void whatsappProvider.start().catch((err) => {
+      console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
+    });
+  });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`[WhatsBot] Received ${signal}; closing sockets without logging out...`);
+    await whatsappProvider.stop().catch(() => undefined);
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[WhatsBot] Startup failed:', err);
+});
++v.length);const q=await pool.query('UPDATE public.whatsbot_agents SET '+s.join(',')+' RETURNING *',v);res.json(q.rows[0]);}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao atualizar.'});}});
+app.get('/api/agent-tasks',async(_req,res)=>{try{const q=await pool.query("SELECT t.*,a.title AS agent_title FROM public.whatsbot_agent_tasks t LEFT JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.project_id='whatsbot' ORDER BY t.created_at DESC");res.json(q.rows);}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar tarefas.'});}});
+app.post('/api/agent-tasks',requirePermission('users','write'),async(req,res)=>{try{const b=req.body||{};if(!String(b.title||'').trim())return res.status(400).json({error:'Título obrigatório.'});const id='task-'+crypto.randomUUID();const q=await pool.query("INSERT INTO public.whatsbot_agent_tasks(id,project_id,title,description,priority,agent_id) SELECT $1,'whatsbot',$2,$3,$4,a.id FROM public.whatsbot_agents a WHERE a.id=$5 AND a.project_id='whatsbot' AND a.status='active' RETURNING *",[id,b.title,b.description||'', ['low','medium','high','urgent'].includes(b.priority)?b.priority:'medium',b.agentId]);if(!q.rowCount)return res.status(400).json({error:'Agente responsável inválido ou pausado.'});res.status(201).json(q.rows[0]);}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao criar tarefa.'});}});
+app.post('/api/agent-tasks/:id/execute',requirePermission('users','write'),async(req,res)=>{const runId='run-'+crypto.randomUUID();try{const q=await pool.query("SELECT t.*,a.name,a.title AS agent_title,a.instructions,a.soul,a.model,a.status AS agent_status FROM public.whatsbot_agent_tasks t JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.id=$1 AND t.project_id='whatsbot'",[req.params.id]);if(!q.rowCount)return res.status(404).json({error:'Tarefa/agente não encontrado.'});const t=q.rows[0];if(t.agent_status!=='active')return res.status(409).json({error:'Agente pausado.'});const active=await pool.query("SELECT id FROM public.whatsbot_agent_runs WHERE task_id=$1 AND status='running'",[t.id]);if(active.rowCount)return res.status(409).json({error:'Execução já ativa.'});await pool.query("INSERT INTO public.whatsbot_agent_runs(id,project_id,task_id,agent_id,status,model) VALUES($1,'whatsbot',$2,$3,'running',$4)",[runId,t.id,t.agent_id,t.model]);await pool.query("UPDATE public.whatsbot_agent_tasks SET status='in_progress',updated_at=NOW() WHERE id=$1",[t.id]);const prompt=['Você é um agente especialista da organização WhatsBot.','Cargo: '+t.agent_title+'; nome: '+t.name+'.','Instruções: '+t.instructions,'Identidade: '+t.soul,'Não alegue executar ações externas sem ferramentas e evidências. Entregue análise, decisões, riscos e próximos passos em português brasileiro.','Tarefa: '+t.title,'Descrição: '+t.description].join('\n\n');const output=await aiService.generateAgentWork(prompt,t.model);await pool.query("UPDATE public.whatsbot_agent_runs SET status='succeeded',output=$1,finished_at=NOW() WHERE id=$2",[output,runId]);await pool.query("UPDATE public.whatsbot_agent_tasks SET status='review',result=$1,updated_at=NOW() WHERE id=$2",[output,t.id]);res.json({runId,status:'succeeded',output});}catch(e){const msg=e instanceof Error?e.message:'Falha na execução.';await pool.query("UPDATE public.whatsbot_agent_runs SET status='failed',error=$1,finished_at=NOW() WHERE id=$2",[msg,runId]).catch(()=>{});res.status(502).json({error:msg});}});
+app.get('/api/agent-runs',async(_req,res)=>{try{const q=await pool.query("SELECT r.*,a.title AS agent_title,t.title AS task_title FROM public.whatsbot_agent_runs r JOIN public.whatsbot_agents a ON a.id=r.agent_id JOIN public.whatsbot_agent_tasks t ON t.id=r.task_id WHERE r.project_id='whatsbot' ORDER BY r.started_at DESC LIMIT 100");res.json(q.rows);}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar execuções.'});}});
+\n// --- Analytics ---
 app.get('/api/analytics', async (_req, res) => {
   try {
     res.json(await pgRepo.getAnalyticsSummary());
