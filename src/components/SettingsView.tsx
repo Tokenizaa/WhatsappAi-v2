@@ -205,7 +205,7 @@ export const SettingsView: React.FC = () => {
                   <Key className="w-4 h-4 text-amber-400" />
                   <span>Chaves de API</span>
                 </h2>
-                <p className="text-xs text-gray-400">Use a chave gerada como Bearer token nas integrações externas. A chave completa será exibida somente uma vez.</p>
+                <p className="text-xs text-gray-400">Chaves de acesso administrativo total para integrações externas. Use como Bearer token, guarde em segredo e revogue imediatamente se houver exposição. A chave completa será exibida somente uma vez.</p>
               </div>
 
               <button
