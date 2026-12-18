@@ -9,7 +9,8 @@ import {
   Bot,
   Webhook,
   Code2,
-  UserCheck,\n  Network,
+  UserCheck,
+  Network,
   Activity,
   Settings,
   Plus,
@@ -37,7 +38,8 @@ export type ActiveTab =
   | 'chatbot'
   | 'webhooks'
   | 'sdk'
-  | 'agents'\n  | 'users'
+  | 'agents'
+  | 'users'
   | 'logs'
   | 'settings';
 
