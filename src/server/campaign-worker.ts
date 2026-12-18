@@ -54,11 +54,11 @@ export class CampaignWorker {
     let recovered = 0;
     for (const camp of campaigns) {
       if (camp.status === 'running' && !this.activeJobs.has(camp.id)) {
-        await this.store.updateCampaign(camp.id, { status: 'scheduled' });
+        await this.store.updateCampaign(camp.id, { status: 'cancelled' });
         await this.store.addLog(
           'warn',
           'campaign',
-          `Campanha "${camp.name}" interrompida por reinício do servidor; retornada para agendada.`,
+          `Campanha "${camp.name}" interrompida por reinício do servidor. Não foi retomada para evitar reenvio duplicado; confira o histórico antes de criar um novo disparo.`,
         );
         recovered++;
       }
@@ -71,8 +71,8 @@ export class CampaignWorker {
     if (!camp) {
       throw new Error('Campanha não encontrada');
     }
-    if (this.activeJobs.has(camp.id) || camp.status === 'running' || camp.status === 'completed') {
-      throw new Error('Esta campanha já foi iniciada ou concluída');
+    if (this.activeJobs.has(camp.id) || camp.status === 'running' || camp.status === 'completed' || camp.status === 'cancelled') {
+      throw new Error('Esta campanha já foi iniciada, concluída ou cancelada; crie uma nova campanha para um novo disparo');
     }
     if (!this.provider.isConnected(camp.instanceId)) {
       throw new Error('A instância WhatsApp da campanha não está conectada');
@@ -81,18 +81,37 @@ export class CampaignWorker {
     const jobState = { cancelled: false };
     this.activeJobs.set(camp.id, jobState);
 
-    const running =
-      (await this.store.updateCampaign(camp.id, { status: 'running' })) || {
-        ...camp,
-        status: 'running' as const,
-      };
+    let running: Campaign | null;
+    try {
+      running = await this.store.updateCampaign(camp.id, { status: 'running' });
+      if (!running) throw new Error('Não foi possível atualizar o estado da campanha');
+    } catch (error) {
+      this.activeJobs.delete(camp.id);
+      throw error;
+    }
     this.eventBus.broadcast('campaign.updated', running);
 
-    void this.runCampaignJob(running, jobState).finally(() => {
-      if (this.activeJobs.get(camp.id) === jobState) {
-        this.activeJobs.delete(camp.id);
-      }
-    });
+    void this.runCampaignJob(running, jobState)
+      .catch(async (error: unknown) => {
+        console.error(`[CampaignWorker] Falha inesperada na campanha ${camp.id}:`, error);
+        try {
+          const stopped = await this.store.updateCampaign(camp.id, { status: 'cancelled' });
+          if (stopped) this.eventBus.broadcast('campaign.updated', stopped);
+          await this.store.addLog(
+            'error',
+            'campaign',
+            `Campanha "${camp.name}" interrompida por erro inesperado. Revise as mensagens já registradas antes de criar outro disparo.`,
+            { error: error instanceof Error ? error.message : String(error) },
+          );
+        } catch (persistError) {
+          console.error('[CampaignWorker] Não foi possível persistir a falha da campanha:', persistError);
+        }
+      })
+      .finally(() => {
+        if (this.activeJobs.get(camp.id) === jobState) {
+          this.activeJobs.delete(camp.id);
+        }
+      });
 
     return running;
   }
