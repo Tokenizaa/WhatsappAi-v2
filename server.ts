@@ -63,9 +63,29 @@ app.use((req, _res, next) => {
 app.get(['/api/health', '/healthz'], (_req, res) => {
   res.status(200).json({
     status: 'healthy',
+    revision: process.env.K_REVISION || null,
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/health/ready', async (_req, res) => {
+  try {
+    await pgRepo.ping();
+    res.status(200).json({
+      status: 'ready',
+      database: 'connected',
+      revision: process.env.K_REVISION || null,
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    res.status(503).json({
+      status: 'not_ready',
+      database: 'unavailable',
+      revision: process.env.K_REVISION || null,
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 // ==========================================
