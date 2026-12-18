@@ -361,6 +361,14 @@ function mapSystemLogRow(row: typeof systemLogs.$inferSelect): SystemLogEntry {
 }
 
 export class PostgresRepository {
+  async ping(): Promise<void> {
+    try {
+      await db.execute(sql`SELECT 1`);
+    } catch (error) {
+      wrapDbError('database health check failed', error);
+    }
+  }
+
   // --- Instances ---
   async getInstances(): Promise<WhatsAppInstance[]> {
     try {
