@@ -14,7 +14,8 @@ import {
   ApiKey,
   SystemUser,
   ProductItem,
-  Campaign
+  Campaign,
+  SystemSettings
 } from '../types/index.ts';
 import { getFreshIdToken } from '../lib/firebase.ts';
 
@@ -436,6 +437,17 @@ export const api = {
 
   async getLogs(): Promise<SystemLogEntry[]> {
     return apiFetch('/api/logs');
+  },
+
+  async getSettings(): Promise<SystemSettings> {
+    return apiFetch('/api/settings');
+  },
+
+  async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
+    return apiFetch('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(updates)
+    });
   },
 
   async getApiKeys(): Promise<ApiKey[]> {
