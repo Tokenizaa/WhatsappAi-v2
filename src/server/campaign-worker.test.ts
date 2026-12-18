@@ -6,7 +6,7 @@ import type { Contact } from '../types/index.ts';
 const contacts: Contact[] = [
   {
     id: 'c1', name: 'Ana Souza', phone: '5511999990001', company: 'Acme',
-    tags: ['vip'], source: 'import', optInStatus: 'OPT_IN',
+    tags: ['vip'], source: 'import', optInStatus: 'OPT_IN', optInDate: '2026-01-01T00:00:00.000Z', optInSource: 'Formulário de consentimento',
     createdAt: '2026-01-01T00:00:00.000Z', lastInteractionAt: '2026-01-01T00:00:00.000Z'
   },
   {
@@ -17,6 +17,12 @@ const contacts: Contact[] = [
   {
     id: 'c3', name: 'Carla Reis', phone: '5511999990003',
     tags: ['vip', 'lead'], source: 'manual', optInStatus: 'PENDING',
+    createdAt: '2026-01-01T00:00:00.000Z', lastInteractionAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: 'c4', name: 'Diego Alves', phone: '5511999990004',
+    tags: ['vip'], source: 'WhatsApp Baileys', optInStatus: 'OPT_IN',
+    optInDate: '2026-01-01T00:00:00.000Z', optInSource: 'WhatsApp Inbound',
     createdAt: '2026-01-01T00:00:00.000Z', lastInteractionAt: '2026-01-01T00:00:00.000Z'
   }
 ];
