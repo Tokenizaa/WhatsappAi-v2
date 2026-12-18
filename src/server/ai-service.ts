@@ -11,11 +11,22 @@ export class AIService {
   }
 
   async generateAgentWork(prompt: string, model = 'gemini-2.5-flash'): Promise<string> {
+    const result = await this.generateAgentWorkWithUsage(prompt, model);
+    return result.text;
+  }
+
+  async generateAgentWorkWithUsage(prompt: string, model = 'gemini-2.5-flash'): Promise<{ text: string; inputTokens: number; outputTokens: number; totalTokens: number }> {
     if (!this.ai || !process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY não configurada.');
     const response = await this.ai.models.generateContent({ model, contents: [{ role: 'user', parts: [{ text: prompt }] }] });
     const output = response.text?.trim();
     if (!output) throw new Error('O modelo não retornou uma entrega.');
-    return output;
+    const usage = response.usageMetadata;
+    return {
+      text: output,
+      inputTokens: Number(usage?.promptTokenCount || 0),
+      outputTokens: Number(usage?.candidatesTokenCount || 0),
+      totalTokens: Number(usage?.totalTokenCount || 0),
+    };
   }
   async generateChatbotReply(userMessage: string, history: { role: 'user' | 'model'; content: string }[], systemPrompt?: string): Promise<string> {
     const defaultPrompt = 'Você é a assistente virtual de atendimento do WhatsBot. Seja cordial, profissional e clara em português do Brasil. Não invente preços, prazos, funcionalidades ou políticas. Quando não houver informação confirmada, diga que precisa de validação humana. Nunca afirme que transferiu a conversa se nenhuma atribuição real foi efetuada.';
