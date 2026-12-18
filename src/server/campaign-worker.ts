@@ -4,6 +4,9 @@ import type { IWhatsAppProvider } from './whatsapp/types.ts';
 
 export interface CampaignWorkerStore {
   getCampaigns(): Promise<Campaign[]>;
+  getCampaign?(id: string): Promise<Campaign | null>;
+  claimCampaign?(id: string): Promise<Campaign | null>;
+  cancelStaleCampaign?(id: string, cutoffIso: string): Promise<Campaign | null>;
   updateCampaign(id: string, updates: Partial<Campaign>): Promise<Campaign | null>;
   recalculateCampaignStats(campaignId: string): Promise<Campaign | null>;
   getContacts(): Promise<Contact[]>;
@@ -51,17 +54,24 @@ export class CampaignWorker {
 
   async recoverStaleRunningCampaigns(): Promise<number> {
     const campaigns = await this.store.getCampaigns();
+    const cutoffIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     let recovered = 0;
     for (const camp of campaigns) {
-      if (camp.status === 'running' && !this.activeJobs.has(camp.id)) {
-        await this.store.updateCampaign(camp.id, { status: 'cancelled' });
-        await this.store.addLog(
-          'warn',
-          'campaign',
-          `Campanha "${camp.name}" interrompida por reinício do servidor. Não foi retomada para evitar reenvio duplicado; confira o histórico antes de criar um novo disparo.`,
-        );
-        recovered++;
-      }
+      if (camp.status !== 'running' || this.activeJobs.has(camp.id)) continue;
+      const lastUpdate = new Date(camp.updatedAt || camp.createdAt).getTime();
+      if (Number.isFinite(lastUpdate) && lastUpdate >= Date.parse(cutoffIso)) continue;
+
+      const stopped = this.store.cancelStaleCampaign
+        ? await this.store.cancelStaleCampaign(camp.id, cutoffIso)
+        : await this.store.updateCampaign(camp.id, { status: 'cancelled' });
+      if (!stopped) continue;
+
+      await this.store.addLog(
+        'warn',
+        'campaign',
+        `Campanha "${camp.name}" estava sem progresso há mais de 10 minutos e foi marcada como cancelada. Confira o histórico antes de criar um novo disparo.`,
+      );
+      recovered++;
     }
     return recovered;
   }
@@ -83,8 +93,11 @@ export class CampaignWorker {
 
     let running: Campaign | null;
     try {
-      running = await this.store.updateCampaign(camp.id, { status: 'running' });
-      if (!running) throw new Error('Não foi possível atualizar o estado da campanha');
+      // PostgreSQL atomically grants one worker ownership of this campaign.
+      running = this.store.claimCampaign
+        ? await this.store.claimCampaign(camp.id)
+        : await this.store.updateCampaign(camp.id, { status: 'running' });
+      if (!running) throw new Error('Esta campanha já foi iniciada em outra execução ou não está mais disponível.');
     } catch (error) {
       this.activeJobs.delete(camp.id);
       throw error;
@@ -142,6 +155,14 @@ export class CampaignWorker {
     for (let i = 0; i < eligibleContacts.length; i++) {
       if (jobState.cancelled) {
         break;
+      }
+      // Read the persisted state so cancellation from another Cloud Run instance is observed.
+      if (this.store.getCampaign) {
+        const persisted = await this.store.getCampaign(camp.id);
+        if (!persisted || persisted.status !== 'running') {
+          jobState.cancelled = true;
+          break;
+        }
       }
 
       const contact = eligibleContacts[i];
