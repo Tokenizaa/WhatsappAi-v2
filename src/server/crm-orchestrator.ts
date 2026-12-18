@@ -322,7 +322,9 @@ export class CrmOrchestrator {
     });
 
     if (this.provider.isConnected(params.instanceId)) {
-      void this.runAutomationsAndChatbot(params.instanceId, conv, contact.id, params.content);
+      void this.runAutomationsAndChatbot(params.instanceId, conv, contact.id, params.content).catch((error) => {
+        console.error('[CrmOrchestrator] Automation/chatbot execution failed:', error);
+      });
     }
 
     return saved;
