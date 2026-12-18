@@ -98,6 +98,9 @@ export const Layout: React.FC<LayoutProps> = ({
     [instances]
   );
 
+  const canManageWorkspace = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const canMonitorWorkspace = canManageWorkspace || currentUser.role === 'supervisor';
+
   const navGroups: NavGroup[] = useMemo(
     () => [
       {
@@ -143,7 +146,7 @@ export const Layout: React.FC<LayoutProps> = ({
         id: 'dev',
         label: 'Desenvolvedores',
         items: [
-          { id: 'webhooks', label: 'Webhooks', icon: Webhook },
+          ...(canMonitorWorkspace ? [{ id: 'webhooks' as ActiveTab, label: 'Webhooks', icon: Webhook }] : []),
           { id: 'sdk', label: 'API e SDK', icon: Code2 },
         ],
       },
@@ -151,13 +154,13 @@ export const Layout: React.FC<LayoutProps> = ({
         id: 'system',
         label: 'Administração',
         items: [
-          { id: 'users', label: 'Equipe', icon: UserCheck },
-          { id: 'logs', label: 'Registros', icon: Activity },
-          { id: 'settings', label: 'Configurações', icon: Settings },
+          ...(canManageWorkspace ? [{ id: 'users' as ActiveTab, label: 'Equipe', icon: UserCheck }] : []),
+          ...(canMonitorWorkspace ? [{ id: 'logs' as ActiveTab, label: 'Registros', icon: Activity }] : []),
+          ...(canManageWorkspace ? [{ id: 'settings' as ActiveTab, label: 'Configurações', icon: Settings }] : []),
         ],
       },
     ],
-    [unreadCount, activeInstancesCount, instances.length]
+    [unreadCount, activeInstancesCount, instances.length, canManageWorkspace, canMonitorWorkspace]
   );
 
   const activeBreadcrumb = useMemo(() => {
