@@ -174,14 +174,12 @@ export const SettingsView: React.FC = () => {
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
                   <Key className="w-4 h-4 text-amber-400" />
-                  <span>Chaves de API (autenticação em implementação)</span>
+                  <span>Chaves de API</span>
                 </h2>
-                <p className="text-xs text-gray-400">As rotas da API utilizam autenticação via Firebase ID Token.</p>
+                <p className="text-xs text-gray-400">Use a chave gerada como Bearer token nas integrações externas. A chave completa será exibida somente uma vez.</p>
               </div>
 
               <button
-                disabled
-                title="Autenticação por API key ainda não implementada"
                 onClick={() => {
                   setGeneratedKey(null);
                   setNewKeyName('');
@@ -190,7 +188,7 @@ export const SettingsView: React.FC = () => {
                 className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-[#1E293B] hover:bg-[#283548] text-white text-xs font-semibold border border-[#334155] transition"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Indisponível</span>
+                <span>Nova Chave</span>
               </button>
             </div>
 
@@ -300,7 +298,7 @@ export const SettingsView: React.FC = () => {
       <ConfirmModal
         open={Boolean(deleteKeyId)}
         title="Revogar Chave de API"
-        message="Remover o registro desta chave de API? A autenticação por API key ainda não está habilitada."
+        message="Revogar esta chave de API? As próximas requisições que a utilizarem serão recusadas."
         confirmLabel="Revogar"
         onConfirm={() => {
           if (deleteKeyId) void handleDeleteKey(deleteKeyId);
