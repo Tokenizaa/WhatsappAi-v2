@@ -380,7 +380,8 @@ export class CrmOrchestrator {
     }
 
     const chatbot = await this.database.getChatbotConfig();
-    if (!chatbot.enabled) return;
+    // Once a human operator owns the conversation, automatic chatbot replies must pause.
+    if (!chatbot.enabled || conv.assignedAgentId) return;
 
     const menuOption = chatbot.menuOptions.find((opt) => opt.key.trim() === content.trim());
     if (menuOption) {
