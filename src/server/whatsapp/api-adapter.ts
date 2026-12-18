@@ -17,6 +17,20 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
   const { provider, db, orchestrator } = deps;
   const router = Router();
 
+  const ensureRecipientAccess = async (
+    req: AuthRequest,
+    res: Response,
+    instanceId: string,
+    recipient: string
+  ): Promise<boolean> => {
+    const conversation = await db.findConversationByTarget(instanceId, recipient);
+    if (conversation && req.auth?.user && !canAccessAssignedRecord(req.auth.user, conversation.assignedAgentId)) {
+      res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+      return false;
+    }
+    return true;
+  };
+
   const mergeInstanceWithRuntime = async (instanceId: string) => {
     const record = await db.getInstance(instanceId);
     if (!record) return null;
@@ -211,13 +225,14 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
   });
 
   // --- Messages (Baileys) ---
-  router.post('/messages/send', requirePermission('contacts', 'write'), async (req, res) => {
+  router.post('/messages/send', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
       const { instanceId, to, text, content, type, mediaUrl, fileName } = req.body;
       const messageContent = text || content;
       if (!instanceId || !to || (!messageContent && !mediaUrl)) {
         return res.status(400).json({ error: 'Campos instanceId, to e text/mediaUrl são obrigatórios' });
       }
+      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
       const msg = await provider.sendMessage({
         instanceId,
         to,
@@ -245,12 +260,13 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     }
   });
 
-  router.post('/messages/send-product', requirePermission('contacts', 'write'), async (req, res) => {
+  router.post('/messages/send-product', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
       const { instanceId, to, productId } = req.body;
       if (!instanceId || !to || !productId) {
         return res.status(400).json({ error: 'instanceId, to e productId são obrigatórios' });
       }
+      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
       const prod = await db.getProduct(productId);
       if (!prod) {
         return res.status(404).json({ error: 'Produto não encontrado no catálogo' });
@@ -288,12 +304,13 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     }
   });
 
-  router.post('/messages/send-interactive', requirePermission('contacts', 'write'), async (req, res) => {
+  router.post('/messages/send-interactive', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
       const { instanceId, to, interactiveData } = req.body;
       if (!instanceId || !to || !interactiveData) {
         return res.status(400).json({ error: 'instanceId, to e interactiveData são obrigatórios' });
       }
+      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
       const msg = await provider.sendMessage({
         instanceId,
         to,
