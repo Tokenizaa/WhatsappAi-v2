@@ -60,7 +60,11 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
       const targetTags = selectedTag.trim() ? [selectedTag.trim()] : [];
       const contacts = await api.getContacts();
       const audienceCount = contacts.filter(
-        c => c.optInStatus === 'OPT_IN' && (targetTags.length === 0 || targetTags.some(t => c.tags.includes(t)))
+        c => c.optInStatus === 'OPT_IN' &&
+          Boolean(c.optInDate) &&
+          Boolean(c.optInSource?.trim()) &&
+          (c.optInSource || '').trim().toLowerCase() !== 'whatsapp inbound' &&
+          (targetTags.length === 0 || targetTags.some(t => c.tags.includes(t)))
       ).length;
 
       await api.createCampaign({
