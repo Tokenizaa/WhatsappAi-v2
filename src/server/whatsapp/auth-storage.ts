@@ -330,17 +330,30 @@ export class AuthStorage {
       clear: async () => {
         await queue.enqueue(() => backend.clearSignalKeys(instanceId));
       },
-      list: async (type) => {
-        const rows = await backend.listEntries(instanceId, `${String(type)}:`);
-        return rows.map((row) => ({
-          id: row.entryKey.slice(`${String(type)}:`.length),
-          value: JSON.parse(row.valueJson, BufferJSON.reviver)
-        }));
-      },
-      listIds: async (type) => {
-        const rows = await backend.listEntries(instanceId, `${String(type)}:`);
-        return rows.map((row) => row.entryKey.slice(`${String(type)}:`.length));
-      }
+      list: <T extends keyof SignalDataTypeMap>(
+        type: T
+      ): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> => ({
+        [Symbol.asyncIterator]: async function* () {
+          const prefix = `${String(type)}:`;
+          const rows = await backend.listEntries(instanceId, prefix);
+          for (const row of rows) {
+            let value: unknown = JSON.parse(row.valueJson, BufferJSON.reviver);
+            if (type === 'app-state-sync-key' && value) {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value as Record<string, unknown>);
+            }
+            yield [row.entryKey.slice(prefix.length), value as SignalDataTypeMap[T]] as const;
+          }
+        }
+      }),
+      listIds: <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> => ({
+        [Symbol.asyncIterator]: async function* () {
+          const prefix = `${String(type)}:`;
+          const rows = await backend.listEntries(instanceId, prefix);
+          for (const row of rows) {
+            yield row.entryKey.slice(prefix.length);
+          }
+        }
+      })
     };
 
     const cachedKeys = makeCacheableSignalKeyStore(wrappedKeys, logger);
