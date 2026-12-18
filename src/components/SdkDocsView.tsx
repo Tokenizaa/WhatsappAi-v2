@@ -25,12 +25,12 @@ export const SdkDocsView: React.FC = () => {
 
   const sdkCode = `/**
  * Cliente REST de exemplo para WhatsBot
- * Copie este cliente para seu projeto e forneça um JWT de sessão
+ * Copie este cliente para seu projeto e forneça um Firebase ID Token ou uma chave administrativa wbk_
  */
 
 export interface WAClientConfig {
   baseUrl: string;
-  accessToken: string;
+  accessToken: string; // Firebase ID Token ou chave administrativa wbk_
 }
 
 export class WhatsAppClient {
@@ -128,7 +128,7 @@ app.use(express.json());
 
 const whatsapp = new WhatsAppClient({
   baseUrl: process.env.WA_CONNECT_URL || 'http://localhost:3000',
-  accessToken: process.env.WA_ACCESS_TOKEN || 'seu_jwt_de_sessao',
+  accessToken: process.env.WA_ACCESS_TOKEN || 'wbk_sua_chave_administrativa',
 });
 
 // Endpoint que recebe notificação de compra e dispara WhatsApp + cria Lead
@@ -198,7 +198,7 @@ export async function POST(req: Request) {
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">API REST & cliente Node.js</h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            Instale o motor WhatsApp uma única vez e conecte qualquer aplicação externa através da API REST e Webhooks, usando um JWT obtido no login.
+            Instale o motor WhatsApp uma única vez e conecte qualquer aplicação externa através da API REST e Webhooks, usando um Firebase ID Token ou uma chave administrativa de API (acesso total).
           </p>
         </div>
 
