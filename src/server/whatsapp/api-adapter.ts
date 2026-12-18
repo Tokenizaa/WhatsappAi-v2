@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { requireAuth, requirePermission, type AuthRequest } from '../../middleware/auth.ts';
 import { canAccessAssignedRecord } from '../auth-helpers.ts';
 import type { CrmOrchestrator, OrchestratorRepository } from '../crm-orchestrator.ts';
