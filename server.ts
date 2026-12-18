@@ -25,6 +25,7 @@ import { EventBus } from './src/server/whatsapp/observability.ts';
 import { WhatsAppProvider } from './src/server/whatsapp/whatsapp-provider.ts';
 import { createWhatsAppApiRouter } from './src/server/whatsapp/api-adapter.ts';
 import { aiService } from './src/server/ai-service.ts';
+import { CampaignWorker } from './src/server/campaign-worker.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
 import type { UserRole } from './src/types/index.ts';
 
@@ -34,10 +35,12 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 const eventBus = new EventBus();
 const whatsappProvider = new WhatsAppProvider({
+  mediaStorage: pgRepo,
   outboundStore: createDbOutboundStore(pgRepo),
   providerMessageStore: createDbProviderMessagePersistence(pgRepo),
 });
 const crmOrchestrator = new CrmOrchestrator(whatsappProvider, eventBus, pgRepo);
+const campaignWorker = new CampaignWorker(whatsappProvider, pgRepo, eventBus);
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -107,6 +110,28 @@ app.get('/api/events', async (req, res) => {
 // PROTECTED API MIDDLEWARE (Firebase Auth ID Token)
 // ==========================================
 app.use('/api', requireAuth());
+
+// Inbound WhatsApp media is stored in PostgreSQL and served only to authenticated users.
+app.get('/api/media/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!/^media-[a-z0-9-]+$/i.test(id)) {
+      return res.status(400).json({ error: 'Identificador de mídia inválido' });
+    }
+    const media = await pgRepo.getMediaFile(id);
+    if (!media) return res.status(404).json({ error: 'Mídia não encontrada' });
+
+    const fileName = path.basename(media.fileName || 'whatsapp-media');
+    res.setHeader('Content-Type', media.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Length', String(media.sizeBytes));
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(media.buffer);
+  } catch (error: unknown) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar mídia' });
+  }
+});
 
 // ==========================================
 // AUTHENTICATED USER PROFILE & RBAC TEAM ROUTES
@@ -290,67 +315,25 @@ app.post('/api/campaigns', requirePermission('campaigns', 'write'), async (req, 
 
 app.post('/api/campaigns/:id/start', requirePermission('campaigns', 'write'), async (req, res) => {
   try {
-    const camp = (await pgRepo.getCampaigns()).find((c) => c.id === req.params.id);
-    if (!camp) return res.status(404).json({ error: 'Campanha não encontrada' });
-    if (camp.status === 'running' || camp.status === 'completed') {
-      return res.status(409).json({ error: 'Esta campanha já foi iniciada ou concluída' });
-    }
-    if (!whatsappProvider.isConnected(camp.instanceId)) {
-      return res.status(409).json({ error: 'A instância WhatsApp da campanha não está conectada' });
-    }
-
-    await pgRepo.updateCampaign(camp.id, { status: 'running' });
-    eventBus.broadcast('campaign.updated', { id: camp.id, status: 'running' });
-
-    const tags: string[] = camp.targetTags || [];
-    const allContacts = await pgRepo.getContacts();
-    const eligibleContacts = allContacts.filter(
-      (c) =>
-        c.optInStatus === 'OPT_IN' &&
-        (tags.length === 0 || tags.some((tag) => c.tags.includes(tag))),
-    );
-    let sent = 0;
-    let failed = 0;
-
-    for (const contact of eligibleContacts) {
-      try {
-        await whatsappProvider.sendMessage({
-          instanceId: camp.instanceId,
-          to: contact.whatsappJid || contact.phone,
-          text: camp.message,
-          type: 'text',
-          campaignId: camp.id,
-        });
-        sent++;
-      } catch (err) {
-        failed++;
-        await pgRepo.addLog(
-          'error',
-          'campaign',
-          `Falha no envio da campanha "${camp.name}" para o contato ${contact.id}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
-
-    await pgRepo.recalculateCampaignStats(camp.id);
-    const updated = await pgRepo.updateCampaign(camp.id, {
-      status: 'completed',
-      sentCount: sent,
-      failedCount: failed,
-      audienceCount: eligibleContacts.length,
+    const campaign = await campaignWorker.enqueue(req.params.id);
+    return res.status(202).json({
+      message: 'Campanha aceita e processada em segundo plano.',
+      campaign
     });
-    eventBus.broadcast('campaign.updated', updated);
-    await pgRepo.addLog(
-      'info',
-      'campaign',
-      `Campanha "${camp.name}" concluída: ${sent} aceitas pelo socket, ${failed} falhas.`,
-    );
-
-    res.json({ message: 'Disparo de campanha concluído', campaign: updated });
   } catch (error: unknown) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to start campaign' });
+    const message = error instanceof Error ? error.message : 'Falha ao iniciar campanha';
+    const status = message === 'Campanha não encontrada' ? 404 : 409;
+    return res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/campaigns/:id/cancel', requirePermission('campaigns', 'write'), async (req, res) => {
+  try {
+    const campaign = await campaignWorker.cancel(req.params.id);
+    if (!campaign) return res.status(404).json({ error: 'Campanha não encontrada' });
+    return res.json({ message: 'Cancelamento solicitado.', campaign });
+  } catch (error: unknown) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao cancelar campanha' });
   }
 });
 
@@ -851,6 +834,11 @@ async function startServer() {
         isProduction ? 'production' : 'development'
       } mode`,
     );
+    void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram devolvidas para agendamento; não haverá reenvio automático.`);
+    }).catch((err) => {
+      console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
+    });
     void whatsappProvider.start().catch((err) => {
       console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
     });
