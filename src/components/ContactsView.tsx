@@ -84,6 +84,31 @@ Marcos Pontes,5512987654321,Aero Tech,marcos@aerotech.com,Tech`);
     onRefresh();
   };
 
+  const handleUpdateConsent = async (
+    contact: Contact,
+    status: NonNullable<Contact['optInStatus']>
+  ) => {
+    let source = '';
+    if (status === 'OPT_IN') {
+      source = window.prompt(
+        'Informe a origem verificável do consentimento (ex.: formulário, contrato ou mensagem explícita):',
+        contact.optInSource || ''
+      )?.trim() || '';
+      if (!source) return;
+    }
+
+    try {
+      await api.updateContact(contact.id, {
+        optInStatus: status,
+        optInDate: status === 'OPT_IN' ? new Date().toISOString() : '',
+        optInSource: status === 'OPT_IN' ? source : ''
+      });
+      onRefresh();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Não foi possível atualizar o consentimento.');
+    }
+  };
+
   const handleImportCsv = async () => {
     const lines = csvRaw.trim().split('\n');
     if (lines.length < 2) return;
@@ -250,13 +275,14 @@ Marcos Pontes,5512987654321,Aero Tech,marcos@aerotech.com,Tech`);
                 <th className="py-3 px-4">Empresa</th>
                 <th className="py-3 px-4">Tags</th>
                 <th className="py-3 px-4">Origem</th>
+                <th className="py-3 px-4">Consentimento</th>
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1E293B]">
               {filteredContacts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-gray-500 text-xs">
+                  <td colSpan={7} className="py-12 text-center text-gray-500 text-xs">
                     Nenhum contato encontrado com os filtros selecionados.
                   </td>
                 </tr>
@@ -293,6 +319,22 @@ Marcos Pontes,5512987654321,Aero Tech,marcos@aerotech.com,Tech`);
 
                     <td className="py-3 px-4 text-gray-400 text-[11px]">
                       {contact.source}
+                    </td>
+
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Consentimento de ${contact.name}`}
+                        value={contact.optInStatus || 'PENDING'}
+                        onChange={e => void handleUpdateConsent(contact, e.target.value as NonNullable<Contact['optInStatus']>)}
+                        className="max-w-[132px] bg-[#0F172A] border border-[#334155] rounded-lg px-2 py-1 text-[10px] text-gray-200"
+                      >
+                        <option value="PENDING">Pendente</option>
+                        <option value="OPT_IN">Opt-in confirmado</option>
+                        <option value="OPT_OUT">Opt-out</option>
+                      </select>
+                      {contact.optInStatus === 'OPT_IN' && contact.optInSource === 'WhatsApp Inbound' && (
+                        <p className="mt-1 text-[9px] text-amber-400">Revisar consentimento antigo</p>
+                      )}
                     </td>
 
                     <td className="py-3 px-4 text-right">
