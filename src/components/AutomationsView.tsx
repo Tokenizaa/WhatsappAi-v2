@@ -117,7 +117,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           </div>
           <h1 className="text-xl font-bold text-white tracking-tight">Automações de Atendimento & CRM</h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            Crie fluxos inteligentes no formato Gatilho → Condição → Ação para qualificar leads, enviar mensagens e sincronizar sistemas.
+            Ative os gatilhos suportados (mensagem recebida ou palavra-chave) e execute respostas, tags e webhooks.
           </p>
         </div>
 
@@ -254,7 +254,6 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   className="w-full bg-[#1E293B] border border-[#334155] rounded-lg px-3 py-2 text-white"
                 >
                   <option value="keyword_matched">Palavra-chave Identificada na Mensagem</option>
-                  <option value="contact_created">Novo Contato Cadastrado</option>
                   <option value="message_received">Qualquer Mensagem Recebida</option>
                   
                 </select>
@@ -265,6 +264,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   <label className="block text-gray-400 mb-1">Palavra-chave a monitorar</label>
                   <input
                     type="text"
+                    required
                     value={keyword}
                     onChange={e => setKeyword(e.target.value)}
                     placeholder="Ex: #orcamento ou preco ou contrato"
@@ -281,8 +281,6 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   className="w-full bg-[#1E293B] border border-[#334155] rounded-lg px-3 py-2 text-white"
                 >
                   <option value="send_message">Enviar Mensagem WhatsApp</option>
-                  <option value="create_lead">Criar Oportunidade no Funil CRM</option>
-                  <option value="move_lead">Mover Lead de Etapa no CRM</option>
                   <option value="add_tag">Adicionar Tag ao Contato</option>
                   <option value="trigger_webhook">Disparar Webhook para URL Externa</option>
                 </select>
@@ -298,21 +296,6 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                     placeholder="Olá! Recebemos sua mensagem sobre orçamentos..."
                     className="w-full bg-[#1E293B] border border-[#334155] rounded-lg px-3 py-2 text-white resize-none"
                   />
-                </div>
-              )}
-
-              {actionType === 'create_lead' && (
-                <div>
-                  <label className="block text-gray-400 mb-1">Etapa de Entrada no CRM</label>
-                  <select
-                    value={targetStageId}
-                    onChange={e => setTargetStageId(e.target.value)}
-                    className="w-full bg-[#1E293B] border border-[#334155] rounded-lg px-3 py-2 text-white"
-                  >
-                    {pipeline.stages.map(s => (
-                      <option key={s.id} value={s.id}>{s.title}</option>
-                    ))}
-                  </select>
                 </div>
               )}
 
