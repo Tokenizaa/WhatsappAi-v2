@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import type { ChatMessage, Conversation, MessageType, WhatsAppInstance } from '../types/index.ts';
+import type { ChatMessage, Conversation, MessageType, ProductItem, WhatsAppInstance } from '../types/index.ts';
+import { buildCatalogAssistantReply } from './catalog-assistant.ts';
 import { aiService } from './ai-service.ts';
 import { pgRepo, type PostgresRepository } from '../db/repository.ts';
 import { validatePublicHttpUrl } from './webhook-security.ts';
@@ -393,6 +394,20 @@ export class CrmOrchestrator {
     }
 
     if (chatbot.aiEnabled) {
+      // Ground commercial answers in the live database catalog before calling an LLM.
+      // This prevents the model from inventing prices, availability or product details.
+      const products = await this.database.getProducts();
+      const catalogReply = buildCatalogAssistantReply(content, products);
+      if (catalogReply) {
+        await this.provider.sendMessage({
+          instanceId,
+          to: conv.whatsappJid || conv.contactPhone,
+          type: 'text',
+          text: catalogReply
+        }).catch(() => undefined);
+        return;
+      }
+
       const history = (await this.database.getMessages(conv.id))
         .slice(-8)
         .map((m) => ({
