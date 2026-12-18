@@ -145,6 +145,13 @@ export const Layout: React.FC<LayoutProps> = ({
         ],
       },
       {
+        id: 'organization',
+        label: 'Organização de IA',
+        items: [
+          ...(canManageWorkspace ? [{ id: 'agents' as ActiveTab, label: 'Agentes e Orquestração', icon: Network }] : []),
+        ],
+      },
+      {
         id: 'dev',
         label: 'Desenvolvedores',
         items: [
