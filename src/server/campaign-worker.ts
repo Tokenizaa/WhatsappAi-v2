@@ -137,6 +137,7 @@ export class CampaignWorker {
 
     let sent = 0;
     let failed = 0;
+    let interrupted = false;
 
     for (let i = 0; i < eligibleContacts.length; i++) {
       if (jobState.cancelled) {
@@ -146,6 +147,7 @@ export class CampaignWorker {
       const contact = eligibleContacts[i];
       if (!this.provider.isConnected(camp.instanceId)) {
         failed++;
+        interrupted = true;
         await this.store.addLog(
           'error',
           'campaign',
@@ -190,7 +192,7 @@ export class CampaignWorker {
     }
 
     await this.store.recalculateCampaignStats(camp.id);
-    const finalStatus: Campaign['status'] = jobState.cancelled ? 'cancelled' : 'completed';
+    const finalStatus: Campaign['status'] = jobState.cancelled || interrupted ? 'cancelled' : 'completed';
     const updated = await this.store.updateCampaign(camp.id, {
       status: finalStatus,
       sentCount: sent,
@@ -202,7 +204,7 @@ export class CampaignWorker {
       await this.store.addLog(
         'info',
         'campaign',
-        `Campanha "${camp.name}" ${finalStatus === 'cancelled' ? 'cancelada' : 'concluída'}: ${sent} aceitas pelo socket, ${failed} falhas.`,
+        `Campanha "${camp.name}" ${interrupted ? 'interrompida por desconexão' : finalStatus === 'cancelled' ? 'cancelada' : 'concluída'}: ${sent} aceitas pelo socket, ${failed} falhas.`,
       );
     }
   }
