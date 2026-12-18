@@ -600,8 +600,18 @@ app.get('/api/automations', async (_req, res) => {
 app.post('/api/automations', requirePermission('automations', 'write'), async (req, res) => {
   try {
     const { title, description, trigger, triggerConfig, actions, isActive } = req.body;
-    if (!title || !trigger) {
-      return res.status(400).json({ error: 'Título e gatilho são obrigatórios' });
+    const supportedTriggers = new Set(['message_received', 'keyword_matched']);
+    const supportedActions = new Set(['send_message', 'add_tag', 'trigger_webhook']);
+    if (!title || !String(title).trim() || !supportedTriggers.has(trigger)) {
+      return res.status(400).json({ error: 'Informe um título e um gatilho atualmente suportado.' });
+    }
+    if (trigger === 'keyword_matched' && !String(triggerConfig?.keyword || '').trim()) {
+      return res.status(400).json({ error: 'Informe a palavra-chave que será monitorada.' });
+    }
+    if (!Array.isArray(actions) || actions.length === 0 || actions.some((action: any) =>
+      !supportedActions.has(action?.type) || !action?.config || typeof action.config !== 'object'
+    )) {
+      return res.status(400).json({ error: 'As ações devem ser válidas: enviar mensagem, adicionar tag ou disparar webhook.' });
     }
     const rule = await pgRepo.createAutomation({
       title,
