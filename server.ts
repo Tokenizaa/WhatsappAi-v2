@@ -77,9 +77,11 @@ app.get('/api/events', async (req, res) => {
     return res.status(401).json({ error: 'Não autenticado', code: 'UNAUTHORIZED' });
   }
 
+  let authenticatedUser: Awaited<ReturnType<typeof verifyAndSyncFirebaseToken>>['systemUser'];
   try {
-    const { systemUser } = await verifyAndSyncFirebaseToken(token);
-    if (systemUser.status !== 'active') {
+    const verified = await verifyAndSyncFirebaseToken(token);
+    authenticatedUser = verified.systemUser;
+    if (authenticatedUser.status !== 'active') {
       return res.status(403).json({ error: 'Usuário inativo', code: 'FORBIDDEN' });
     }
   } catch (err) {
@@ -95,6 +97,21 @@ app.get('/api/events', async (req, res) => {
   res.write(`data: ${JSON.stringify({ event: 'connected', timestamp: new Date().toISOString() })}\n\n`);
 
   const listener = (payload: unknown) => {
+    const envelope = payload as { event?: string; data?: any };
+    if (authenticatedUser.role === 'agent') {
+      const eventName = envelope.event || '';
+      const data = envelope.data;
+      if (eventName === 'message.received' || eventName === 'conversation.updated') {
+        const conversation = eventName === 'message.received' ? data?.conversation : data;
+        if (!conversation || !canAccessAssignedRecord(authenticatedUser, conversation.assignedAgentId)) return;
+      } else if (eventName.startsWith('lead.')) {
+        if (!data || !canAccessAssignedRecord(authenticatedUser, data.assignedAgentId)) return;
+      } else if (eventName === 'contact.created' || eventName === 'contact.updated') {
+        if (!data || !canAccessAssignedRecord(authenticatedUser, data.assignedAgentId)) return;
+      } else {
+        return;
+      }
+    }
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
 
