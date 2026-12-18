@@ -921,8 +921,8 @@ async function executeAgentTaskInternal(taskId: string): Promise<{ status: strin
       'Não alegue executar ações externas, acessar sistemas ou alterar dados sem ferramentas e evidências.',
       'Tarefa: '+task.title,'Descrição: '+task.description,'Objetivo: '+task.goal,
     ].join('\n\n');
-    const output=await aiService.generateAgentWork(prompt,agent.model);
-    await pool.query("UPDATE public.whatsbot_agent_runs SET status='succeeded',output=$1,finished_at=NOW() WHERE id=$2",[output,runId]);
+    const generated=await aiService.generateAgentWorkWithUsage(prompt,agent.model);const output=generated.text;
+    await pool.query("UPDATE public.whatsbot_agent_runs SET status='succeeded',output=$1,input_tokens=$2,output_tokens=$3,total_tokens=$4,finished_at=NOW() WHERE id=$5",[output,generated.inputTokens,generated.outputTokens,generated.totalTokens,runId]);
     await pool.query("UPDATE public.whatsbot_agent_tasks SET status='review',result=$1,completed_at=NOW(),updated_at=NOW() WHERE id=$2",[output,taskId]);
     await pool.query("UPDATE public.whatsbot_agents SET last_heartbeat_at=NOW() WHERE id=$1",[agent.id]);
     await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,run_id,event_type,message) VALUES('whatsbot',$1,$2,$3,'run_succeeded',$4)",[agent.id,taskId,runId,agent.title+' concluiu; entrega aguardando revisão.']);
