@@ -61,6 +61,12 @@ export function requireAuth(allowedRoles?: UserRole[]) {
 
     // Support scoped API Keys (wbk_...) stored as SHA-256 hashes in PostgreSQL
     if (token.startsWith('wbk_')) {
+      // Privileged role-only routes must never accept API keys. API keys are
+      // authorized exclusively through requirePermission() and their scopes.
+      if (allowedRoles && allowedRoles.length > 0) {
+        res.status(403).json({ error: 'Esta rota exige autenticação de usuário Firebase.', code: 'FIREBASE_USER_REQUIRED' });
+        return;
+      }
       try {
         const keyRecord = await pgRepo.verifyAndTouchApiKey(hashApiKey(token));
         if (!keyRecord) {
