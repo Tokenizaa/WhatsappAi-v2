@@ -82,7 +82,7 @@ npm start         # servidor Express de produção
 
 - Campanhas são aceitas por HTTP e executadas em segundo plano pelo `CampaignWorker`; somente contatos com `optInStatus = OPT_IN` entram no público.
 - O worker aplica intervalo configurável e jitter entre mensagens, atualiza o progresso e oferece cancelamento.
-- O estado da campanha é persistido no PostgreSQL, mas a fila em execução ainda é local ao processo. Uma interrupção não é retomada automaticamente: revise os resultados antes de iniciar novamente para evitar duplicidade.
+- O estado da campanha é persistido no PostgreSQL, mas a fila em execução ainda é local ao processo. Uma interrupção ou reinício marca a campanha como cancelada e não permite reenvio do mesmo registro; revise o histórico e crie uma nova campanha se necessário.
 - Respostas de catálogo e preço são fundamentadas nos produtos cadastrados, incluindo preço e disponibilidade.
 
 ## Deploy no Render
@@ -100,5 +100,5 @@ O GitHub Actions executa instalação, testes, verificação TypeScript e build.
 - Homologação de conexão e restauração de sessão em ambiente Render ainda precisa de logs/runtime reais.
 - Conversas de grupo ainda não são suportadas.
 - Emissão e autenticação por API key estão desabilitadas até a implementação completa; integrações devem usar um JWT de sessão.
-- A fila de campanhas não oferece retomada automática com checkpoint por destinatário; não reinicie uma campanha interrompida sem revisar as mensagens já registradas.
+- A fila de campanhas é local ao processo, sem checkpoint durável por destinatário; campanhas interrompidas são canceladas e não devem ser reexecutadas como o mesmo registro.
 - Nem todos os gatilhos e ações exibidos pela interface de automações têm execução implementada; valide cada fluxo antes de ativá-lo em produção.
