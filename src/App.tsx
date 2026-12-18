@@ -618,6 +618,7 @@ export default function App() {
         <UsersView
           users={users}
           currentUser={authState.user}
+          onRefresh={() => void refreshAll()}
         />
       )}
 
