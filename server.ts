@@ -4,6 +4,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { pgRepo } from './src/db/repository.ts';
 import {
+  createInvitedUser,
   deleteUserById,
   getOrCreateUser,
   listSystemUsers,
@@ -160,6 +161,37 @@ app.get('/api/auth/users', requireAuth(['super_admin', 'admin']), async (_req, r
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to load users';
     res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/auth/users/invite', requireAuth(['super_admin', 'admin']), async (req: AuthRequest, res) => {
+  try {
+    const { name, email, role = 'agent' } = req.body as {
+      name?: string;
+      email?: string;
+      role?: UserRole;
+    };
+    const normalizedRole = role || 'agent';
+    if (!name?.trim() || !email?.trim()) {
+      return res.status(400).json({ error: 'Nome e e-mail são obrigatórios' });
+    }
+    if (!['agent', 'supervisor', 'admin'].includes(normalizedRole)) {
+      return res.status(400).json({ error: 'Função de usuário inválida' });
+    }
+    if (req.auth?.user.role === 'admin' && normalizedRole === 'admin') {
+      return res.status(403).json({ error: 'Somente Super Admin pode cadastrar outro administrador' });
+    }
+    const invited = await createInvitedUser({
+      name: name.trim(),
+      email: email.trim(),
+      role: normalizedRole,
+    });
+    await pgRepo.addLog('info', 'auth', `Acesso pré-cadastrado para ${invited.email} por ${req.auth!.user.email}`);
+    res.status(201).json({ user: invited });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Falha ao pré-cadastrar usuário';
+    const status = message.includes('Já existe um usuário') ? 409 : 500;
+    res.status(status).json({ error: message });
   }
 });
 
