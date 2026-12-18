@@ -287,6 +287,10 @@ export const api = {
     return apiFetch(`/api/campaigns/${id}/start`, { method: 'POST' });
   },
 
+  async cancelCampaign(id: string): Promise<any> {
+    return apiFetch(`/api/campaigns/${id}/cancel`, { method: 'POST' });
+  },
+
   // --- CRM Leads ---
   async getLeads(): Promise<Lead[]> {
     return apiFetch('/api/leads');
