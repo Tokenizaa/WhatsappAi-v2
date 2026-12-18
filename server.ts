@@ -954,6 +954,16 @@ async function executeAgentTaskInternal(taskId: string): Promise<{ status: strin
   }finally{agentWorkLocks.delete(taskId);}
 }
 
+
+async function wakeDueAgentTasks(): Promise<void> {
+  try {
+    const due=await pool.query("SELECT a.id AS agent_id,MIN(t.id) AS task_id FROM public.whatsbot_agents a JOIN public.whatsbot_agent_tasks t ON t.agent_id=a.id WHERE a.project_id='whatsbot' AND a.status='active' AND a.heartbeat_enabled=TRUE AND a.heartbeat_interval_sec>0 AND t.status IN ('todo','queued') AND (a.last_heartbeat_at IS NULL OR a.last_heartbeat_at < NOW()-make_interval(secs=>a.heartbeat_interval_sec)) GROUP BY a.id ORDER BY MIN(t.created_at) LIMIT 10");
+    for(const row of due.rows) void executeAgentTaskInternal(row.task_id);
+  } catch(error) {
+    console.error('[AgentHeartbeat] Failed to wake due agents:',error);
+  }
+}
+
 /* Project-scoped AI agent organization */
 app.get('/api/agents',requirePermission('users','read'),async(_req,res)=>{try{
  const q=await pool.query("SELECT * FROM public.whatsbot_agents WHERE project_id='whatsbot' ORDER BY CASE role WHEN 'executive' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END,department,title");res.json(q.rows);
@@ -1172,6 +1182,9 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
+    const heartbeatTimer = setInterval(() => { void wakeDueAgentTasks(); }, 60000);
+    (heartbeatTimer as NodeJS.Timeout).unref?.();
+    void wakeDueAgentTasks();
     console.log(
       `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
         isProduction ? 'production' : 'development'
