@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requirePermission, type AuthRequest } from '../../middleware/auth.ts';
+import { canAccessAssignedRecord } from '../auth-helpers.ts';
 import type { CrmOrchestrator, OrchestratorRepository } from '../crm-orchestrator.ts';
 import { ConnectionAttemptConflictError } from './session-manager.ts';
 import { InvalidRecipientError } from './recipient-resolver.ts';
@@ -345,8 +346,13 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     }
   });
 
-  router.get('/messages/:conversationId', async (req, res) => {
+  router.get('/messages/:conversationId', async (req: AuthRequest, res) => {
     try {
+      const conversation = await db.getConversation(req.params.conversationId);
+      if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada' });
+      if (req.auth?.user && !canAccessAssignedRecord(req.auth.user, conversation.assignedAgentId)) {
+        return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+      }
       const msgs = await db.getMessages(req.params.conversationId);
       res.json(msgs);
     } catch (error: unknown) {
