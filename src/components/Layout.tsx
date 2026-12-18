@@ -146,7 +146,7 @@ export const Layout: React.FC<LayoutProps> = ({
         id: 'dev',
         label: 'Desenvolvedores',
         items: [
-          ...(canMonitorWorkspace ? [{ id: 'webhooks' as ActiveTab, label: 'Webhooks', icon: Webhook }] : []),
+          ...(canManageWorkspace ? [{ id: 'webhooks' as ActiveTab, label: 'Webhooks', icon: Webhook }] : []),
           { id: 'sdk', label: 'API e SDK', icon: Code2 },
         ],
       },
