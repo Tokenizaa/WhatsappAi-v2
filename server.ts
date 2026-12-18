@@ -385,10 +385,13 @@ app.get('/api/conversations', async (req: AuthRequest, res) => {
   }
 });
 
-app.get('/api/conversations/:id', async (req, res) => {
+app.get('/api/conversations/:id', async (req: AuthRequest, res) => {
   try {
     const conv = await pgRepo.getConversation(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
     res.json(conv);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load conversation' });
@@ -439,8 +442,13 @@ app.post('/api/conversations/:id/status', requirePermission('contacts', 'write')
   }
 });
 
-app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), async (req, res) => {
+app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
+    const existing = await pgRepo.getConversation(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
     const updated = await pgRepo.updateConversation(req.params.id, { unreadCount: 0 });
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
@@ -454,6 +462,9 @@ app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write
   try {
     const conv = await pgRepo.getConversation(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
     const updated = await pgRepo.updateConversation(req.params.id, { isFavorite: !conv.isFavorite });
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
@@ -466,6 +477,9 @@ app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'
   try {
     const conv = await pgRepo.getConversation(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
+      return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
+    }
     const updated = await pgRepo.updateConversation(req.params.id, { isArchived: !conv.isArchived });
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
