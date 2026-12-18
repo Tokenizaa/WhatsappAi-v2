@@ -13,7 +13,12 @@
     "db:init": "node scripts/install-sqlite.mjs",
     "db:install": "node scripts/install-sqlite.mjs",
     "test": "tsx --test src/server/*.test.ts src/server/whatsapp/*.test.ts",
-    "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts"
+    "db:generate": "drizzle-kit generate --config=src/db/drizzle.config.ts",
+    "db:migrate:check": "node scripts/db-migrate.mjs check",
+    "db:migrate:plan": "node scripts/db-migrate.mjs plan",
+    "db:migrate:status": "node scripts/db-migrate.mjs status",
+    "db:migrate:verify": "node scripts/db-migrate.mjs verify",
+    "db:migrate:apply": "node scripts/db-migrate.mjs apply --apply"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
