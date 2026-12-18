@@ -280,6 +280,18 @@ export class MediaService {
       return null;
     }
 
+    const normalized = normalizeMessageContent(msg.message);
+    const advertisedMedia =
+      extracted.type === 'image' ? normalized?.imageMessage :
+      extracted.type === 'video' ? normalized?.videoMessage :
+      extracted.type === 'audio' ? normalized?.audioMessage :
+      extracted.type === 'document' ? normalized?.documentMessage :
+      undefined;
+    const advertisedBytes = Number(advertisedMedia?.fileLength ?? 0);
+    if (Number.isFinite(advertisedBytes) && advertisedBytes > MAX_INBOUND_MEDIA_BYTES) {
+      throw new Error(`Mídia recebida excede o limite de ${formatByteSize(MAX_INBOUND_MEDIA_BYTES)}`);
+    }
+
     const buffer = (await downloadMediaMessage(
       msg,
       'buffer',
