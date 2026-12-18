@@ -886,10 +886,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-gray-400">Consentimento (Opt-in):</span>
                 <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  {currentContact?.optInStatus || 'OPT_IN'}
+                  {currentContact?.optInStatus || 'PENDING'}
                 </span>
               </div>
-              <p className="text-[10px] text-gray-500">Origem: {currentContact?.optInSource || 'WhatsApp Inbound'}</p>
+              <p className="text-[10px] text-gray-500">Origem: {currentContact?.optInSource || 'Consentimento ainda não registrado'}</p>
             </div>
 
             {/* CRM Lead Integration Card */}
