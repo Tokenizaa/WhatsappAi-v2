@@ -847,7 +847,7 @@ async function startServer() {
       } mode`,
     );
     void campaignWorker.recoverStaleRunningCampaigns().then((count) => {
-      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram devolvidas para agendamento; não haverá reenvio automático.`);
+      if (count > 0) console.warn(`[CampaignWorker] ${count} campanha(s) interrompida(s) foram marcadas como canceladas para evitar reenvio automático.`);
     }).catch((err) => {
       console.error('[CampaignWorker] Failed to recover interrupted campaigns:', err);
     });
