@@ -228,8 +228,19 @@ export class CrmOrchestrator {
         this.eventBus.broadcast('instance.updated', updated);
       }
 
-      if (snapshot.status === 'connected' || snapshot.status === 'logged_out' || snapshot.status === 'error') {
-        void this.webhookDispatcher.dispatch(`instance.${snapshot.status}`, {
+      if (
+        snapshot.status === 'connected' ||
+        snapshot.status === 'disconnected' ||
+        snapshot.status === 'logged_out' ||
+        snapshot.status === 'error'
+      ) {
+        const eventName =
+          snapshot.status === 'connected'
+            ? 'instance.connected'
+            : snapshot.status === 'disconnected' || snapshot.status === 'logged_out'
+              ? 'instance.disconnected'
+              : `instance.${snapshot.status}`;
+        void this.webhookDispatcher.dispatch(eventName, {
           instanceId: snapshot.instanceId,
           status: snapshot.status,
           phone: snapshot.phone,
@@ -244,6 +255,9 @@ export class CrmOrchestrator {
 
   private async onMessageStatus(receipt: DeliveryReceiptEvent): Promise<void> {
     this.eventBus.broadcast('message.status_updated', receipt);
+    if (receipt.status === 'sent') {
+      void this.webhookDispatcher.dispatch('message.sent', receipt);
+    }
 
     if (receipt.campaignId) {
       try {
@@ -293,7 +307,18 @@ export class CrmOrchestrator {
       pushName: params.pushName
     });
 
+    const existingConversation = await this.database.findConversationByTarget(
+      params.instanceId,
+      params.chatJid
+    );
     const conv = await this.database.createOrGetConversation(params.instanceId, contact);
+    if (!existingConversation) {
+      void this.webhookDispatcher.dispatch('conversation.created', {
+        instanceId: params.instanceId,
+        conversationId: conv.id,
+        contact
+      });
+    }
 
     const saved = await this.database.addMessage({
       conversationId: conv.id,
