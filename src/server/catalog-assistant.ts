@@ -16,8 +16,13 @@ function tokens(value: string): string[] {
 }
 
 function money(product: ProductItem): string {
-  const currency = product.currency || 'BRL';
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(product.price);
+  const candidate = (product.currency || 'BRL').toUpperCase();
+  const currency = /^[A-Z]{3}$/.test(candidate) ? candidate : 'BRL';
+  try {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(product.price);
+  } catch {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(product.price);
+  }
 }
 
 /**
