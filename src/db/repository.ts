@@ -630,8 +630,9 @@ export class PostgresRepository {
         phone: senderPhone || displayPhone,
         whatsappJid: chatJid,
         source: 'WhatsApp Baileys',
-        optInStatus: 'OPT_IN',
-        optInSource: 'WhatsApp Inbound',
+        // A customer-initiated message is not, by itself, marketing consent.
+        // Keep consent pending until an operator records an explicit opt-in.
+        optInStatus: 'PENDING',
       });
     } catch (error) {
       wrapDbError('findOrCreateContactByIdentity failed', error);
