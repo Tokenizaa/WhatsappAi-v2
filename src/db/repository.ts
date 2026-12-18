@@ -1227,6 +1227,48 @@ export class PostgresRepository {
     }
   }
 
+  async getCampaign(id: string): Promise<Campaign | null> {
+    try {
+      const rows = await db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
+      return rows[0] ? mapCampaignRow(rows[0]) : null;
+    } catch (error) {
+      wrapDbError('getCampaign failed', error);
+    }
+  }
+
+  async claimCampaign(id: string): Promise<Campaign | null> {
+    try {
+      const rows = await db
+        .update(campaigns)
+        .set({ status: 'running', updatedAt: new Date().toISOString() })
+        .where(and(
+          eq(campaigns.id, id),
+          sql`${campaigns.status} NOT IN ('running', 'completed', 'cancelled')`
+        ))
+        .returning();
+      return rows[0] ? mapCampaignRow(rows[0]) : null;
+    } catch (error) {
+      wrapDbError('claimCampaign failed', error);
+    }
+  }
+
+  async cancelStaleCampaign(id: string, cutoffIso: string): Promise<Campaign | null> {
+    try {
+      const rows = await db
+        .update(campaigns)
+        .set({ status: 'cancelled', updatedAt: new Date().toISOString() })
+        .where(and(
+          eq(campaigns.id, id),
+          eq(campaigns.status, 'running'),
+          sql`COALESCE(${campaigns.updatedAt}, ${campaigns.createdAt}) < ${cutoffIso}`
+        ))
+        .returning();
+      return rows[0] ? mapCampaignRow(rows[0]) : null;
+    } catch (error) {
+      wrapDbError('cancelStaleCampaign failed', error);
+    }
+  }
+
   async createCampaign(
     campaign: Omit<Campaign, 'id' | 'sentCount' | 'deliveredCount' | 'readCount' | 'failedCount' | 'createdAt'>,
   ): Promise<Campaign> {
