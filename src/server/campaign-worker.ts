@@ -33,7 +33,7 @@ export function filterEligibleCampaignContacts(contacts: Contact[], targetTags: 
       c.optInStatus === 'OPT_IN' &&
       Boolean(c.optInDate) &&
       Boolean(c.optInSource?.trim()) &&
-      c.optInSource.trim().toLowerCase() !== 'whatsapp inbound' &&
+      (c.optInSource || '').trim().toLowerCase() !== 'whatsapp inbound' &&
       (targetTags.length === 0 || targetTags.some((tag) => c.tags.includes(tag))),
   );
 }
