@@ -4,23 +4,26 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm ci --include=dev && npm run lint && npm run build
+    buildCommand: npm install --include=dev --no-audit --no-fund && npm run lint && npm test && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: NODE_VERSION
         value: 22.13.0
-      # Configure JWT_SECRET in the Render dashboard; never commit its value.
       - key: NODE_ENV
         value: production
       - key: PORT
         value: "10000"
-      - key: SQLITE_STORAGE_DIR
-        value: /var/data/waconnect
-    # Persistent disk is required for SQLite and Baileys auth files.
-    # Render Free services do not support persistent disks; a paid plan is required.
-    disk:
-      name: waconnect-data
-      mountPath: /var/data
-      sizeGB: 1
+      - key: SQL_HOST
+        sync: false
+      - key: SQL_USER
+        sync: false
+      - key: SQL_PASSWORD
+        sync: false
+      - key: SQL_DB_NAME
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
