@@ -102,6 +102,13 @@ export const api = {
     return apiFetch('/api/users');
   },
 
+  async inviteUser(data: { name: string; email: string; role: SystemUser['role'] }): Promise<{ user: SystemUser }> {
+    return apiFetch('/api/auth/users/invite', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
   async updateUser(id: string, data: Partial<SystemUser>): Promise<SystemUser> {
     return apiFetch(`/api/auth/users/${id}`, {
       method: 'PUT',
