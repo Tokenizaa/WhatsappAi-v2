@@ -997,6 +997,15 @@ app.post('/api/agent-tasks',requirePermission('users','write'),async(req,res)=>{
  if(!q.rowCount)return res.status(400).json({error:'Agente responsável inválido ou pausado.'});res.status(201).json(q.rows[0]);
 }catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao criar tarefa.'});}});
 app.post('/api/agent-tasks/:id/execute',requirePermission('users','write'),async(req,res)=>{const result=await executeAgentTaskInternal(req.params.id);if(result.status==='not_claimed')return res.status(409).json({error:'Tarefa já iniciada, concluída ou indisponível.'});if(result.status==='failed'||result.status==='blocked')return res.status(502).json({error:result.error||'Execução bloqueada.'});return res.json(result);});
+app.post('/api/agent-tasks/:id/review',requirePermission('users','write'),async(req,res)=>{try{
+ const decision=req.body?.decision;const note=String(req.body?.note||'');
+ if(!['approved','changes_requested'].includes(decision))return res.status(400).json({error:'Decisão de revisão inválida.'});
+ const status=decision==='approved'?'done':'todo';
+ const q=await pool.query("UPDATE public.whatsbot_agent_tasks SET status=$1,blocked_reason=$2,updated_at=NOW() WHERE id=$3 AND project_id='whatsbot' AND status='review' RETURNING *",[status,decision==='approved'?'':note,req.params.id]);
+ if(!q.rowCount)return res.status(409).json({error:'Tarefa não está aguardando revisão.'});
+ await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,event_type,message,metadata) VALUES('whatsbot',$1,$2,'task_reviewed',$3,$4::jsonb)",[q.rows[0].agent_id,q.rows[0].id,decision==='approved'?'Entrega aprovada pelo fundador.':'Ajustes solicitados pelo fundador.',JSON.stringify({decision,note})]);
+ res.json({task:q.rows[0]});
+}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao revisar tarefa.'});}});
 app.post('/api/agent-tasks/:id/plan',requirePermission('users','write'),async(req,res)=>{try{
  const q=await pool.query("SELECT t.*,a.id AS manager_id,a.title AS agent_title,a.instructions,a.soul,a.model FROM public.whatsbot_agent_tasks t JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.id=$1 AND t.project_id='whatsbot'",[req.params.id]);
  if(!q.rowCount)return res.status(404).json({error:'Tarefa não encontrada.'});const task=q.rows[0];
