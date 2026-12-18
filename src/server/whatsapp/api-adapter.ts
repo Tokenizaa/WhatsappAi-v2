@@ -1,0 +1,359 @@
+import { Router } from 'express';
+import { requireAuth, requirePermission, type AuthRequest } from '../../middleware/auth.ts';
+import type { CrmOrchestrator, OrchestratorRepository } from '../crm-orchestrator.ts';
+import { ConnectionAttemptConflictError } from './session-manager.ts';
+import { InvalidRecipientError } from './recipient-resolver.ts';
+import { InstanceNotConnectedError, WhatsAppRejectedMessageError } from './message-service.ts';
+import type { IWhatsAppProvider } from './types.ts';
+
+export interface WhatsAppApiAdapterDeps {
+  provider: IWhatsAppProvider;
+  db: OrchestratorRepository;
+  orchestrator: CrmOrchestrator;
+}
+
+export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
+  const { provider, db, orchestrator } = deps;
+  const router = Router();
+
+  const mergeInstanceWithRuntime = async (instanceId: string) => {
+    const record = await db.getInstance(instanceId);
+    if (!record) return null;
+    const runtime = provider.getInstanceState(instanceId);
+    return {
+      ...record,
+      status: runtime.status,
+      qrCode: runtime.qrCode,
+      qrExpiresAt: runtime.qrExpiresAt,
+      pairingCode: runtime.pairingCode,
+      pairingMethod: runtime.pairingMethod,
+      phone: runtime.phone || record.phone,
+      whatsappJid: runtime.whatsappJid || record.whatsappJid,
+      profileName: runtime.profileName || record.profileName,
+      failureReason: runtime.failureReason,
+      errorCode: runtime.errorCode,
+      reconnectAttempt: runtime.reconnectAttempt ?? 0,
+      lastConnectedAt: runtime.lastConnectedAt || record.lastConnectedAt
+    };
+  };
+
+  router.get('/instances', async (_req, res) => {
+    try {
+      const records = await db.getInstances();
+      const merged = await Promise.all(
+        records.map(async (inst) => {
+          const runtime = provider.getInstanceState(inst.id);
+          return {
+            ...inst,
+            status: runtime.status,
+            qrCode: runtime.qrCode,
+            qrExpiresAt: runtime.qrExpiresAt,
+            pairingCode: runtime.pairingCode,
+            pairingMethod: runtime.pairingMethod,
+            phone: runtime.phone || inst.phone,
+            whatsappJid: runtime.whatsappJid || inst.whatsappJid,
+            profileName: runtime.profileName || inst.profileName,
+            failureReason: runtime.failureReason,
+            errorCode: runtime.errorCode,
+            reconnectAttempt: runtime.reconnectAttempt ?? 0,
+            lastConnectedAt: runtime.lastConnectedAt || inst.lastConnectedAt
+          };
+        })
+      );
+      res.json(merged);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Falha ao listar instâncias';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  router.post('/instances', requirePermission('instances', 'write'), async (req: AuthRequest, res) => {
+    try {
+      const { name, phone } = req.body;
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ error: 'Nome da instância é obrigatório' });
+      }
+      const userId = req.auth?.dbUser?.id;
+      const inst = await db.createInstance({ name, provider: 'baileys', phone, userId });
+      res.status(201).json((await mergeInstanceWithRuntime(inst.id)) || inst);
+    } catch (err: any) {
+      const message = err.message || 'Falha ao criar instância';
+      if (message.includes('Já existe uma instância') || message.includes('already exists')) {
+        return res.status(409).json({ error: message });
+      }
+      if (message.includes('pelo menos 2 caracteres')) {
+        return res.status(400).json({ error: message });
+      }
+      await db.addLog('error', 'baileys', `Falha ao criar instância: ${message}`);
+      return res.status(500).json({ error: message });
+    }
+  });
+
+  router.get('/instances/:id', async (req, res) => {
+    try {
+      const merged = await mergeInstanceWithRuntime(req.params.id);
+      if (!merged) return res.status(404).json({ error: 'Instância não encontrada' });
+      res.json(merged);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Falha ao buscar instância';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  router.get('/instances/:id/status', async (req, res) => {
+    try {
+      const record = await db.getInstance(req.params.id);
+      if (!record) return res.status(404).json({ error: 'Instância não encontrada' });
+      const snapshot = provider.getInstanceState(req.params.id);
+      res.json(snapshot);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Falha ao consultar status';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  const handleStartConnection = async (instanceId: string, res: any, forceQr = false) => {
+    try {
+      const record = await db.getInstance(instanceId);
+      if (!record) {
+        return res.status(404).json({ error: 'Instância não encontrada' });
+      }
+
+      const currentState = provider.getInstanceState(instanceId);
+      if (currentState.status === 'connected') {
+        return res.status(200).json({
+          instanceId,
+          status: 'connected',
+          attemptId: currentState.attemptId
+        });
+      }
+
+      const result = await provider.connect(instanceId, {
+        forceQr: forceQr || currentState.status === 'pairing'
+      });
+      return res.status(202).json(result);
+    } catch (err: any) {
+      if (err instanceof ConnectionAttemptConflictError) {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: err.message || 'Falha ao iniciar conexão Baileys' });
+    }
+  };
+
+  router.get('/instances/:id/qrcode', requirePermission('instances', 'write'), (req, res) => {
+    void handleStartConnection(req.params.id, res, req.query?.force === 'true');
+  });
+
+  router.post('/instances/:id/connect', requirePermission('instances', 'write'), (req, res) => {
+    void handleStartConnection(req.params.id, res, Boolean(req.body?.forceQr));
+  });
+
+  router.post('/instances/:id/pairing-code', requirePermission('instances', 'write'), async (req, res) => {
+    try {
+      const record = await db.getInstance(req.params.id);
+      if (!record) return res.status(404).json({ error: 'Instância não encontrada' });
+
+      const phoneNumber = req.body?.phoneNumber || req.body?.phone;
+      if (!phoneNumber) {
+        return res.status(400).json({ error: 'phoneNumber é obrigatório para gerar código de pareamento.' });
+      }
+
+      const result = await provider.requestPairingCode(req.params.id, String(phoneNumber));
+      return res.status(200).json(result);
+    } catch (err: any) {
+      const message = err?.message || 'Falha ao solicitar código de pareamento';
+      const isConflict = message.includes('já está conectada') || message.includes('já possui credenciais');
+      const isBadInput = message.includes('número de telefone válido');
+      return res.status(isConflict ? 409 : isBadInput ? 400 : 500).json({
+        error: message,
+        code: isConflict ? 'PAIRING_CONFLICT' : isBadInput ? 'INVALID_PHONE_NUMBER' : 'PAIRING_CODE_FAILED'
+      });
+    }
+  });
+
+  router.post('/instances/:id/disconnect', requirePermission('instances', 'write'), async (req, res) => {
+    try {
+      const record = await db.getInstance(req.params.id);
+      if (!record) return res.status(404).json({ error: 'Instância não encontrada' });
+      const snapshot = await provider.disconnect(req.params.id);
+      res.json({ message: 'Instância desconectada com sucesso', state: snapshot });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/instances/:id/restart', requirePermission('instances', 'write'), async (req, res) => {
+    try {
+      const record = await db.getInstance(req.params.id);
+      if (!record) return res.status(404).json({ error: 'Instância não encontrada' });
+      const result = await provider.restart(req.params.id);
+      res.status(202).json({ message: 'Reinício da instância iniciado', ...result });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.delete('/instances/:id', requirePermission('instances', 'write'), async (req, res) => {
+    try {
+      if (!(await db.getInstance(req.params.id))) {
+        return res.status(404).json({ error: 'Instância não encontrada' });
+      }
+      await provider.removeInstance(req.params.id);
+      await db.deleteProviderMessagesByInstance(req.params.id);
+      const success = await db.deleteInstance(req.params.id);
+      if (!success) return res.status(404).json({ error: 'Instância não encontrada' });
+      res.json({ message: 'Instância removida com sucesso' });
+    } catch (err: any) {
+      console.error(`[API] Failed to delete WhatsApp instance ${req.params.id}:`, err);
+      res.status(500).json({ error: 'Falha ao encerrar e excluir a instância' });
+    }
+  });
+
+  // --- Messages (Baileys) ---
+  router.post('/messages/send', requirePermission('contacts', 'write'), async (req, res) => {
+    try {
+      const { instanceId, to, text, content, type, mediaUrl, fileName } = req.body;
+      const messageContent = text || content;
+      if (!instanceId || !to || (!messageContent && !mediaUrl)) {
+        return res.status(400).json({ error: 'Campos instanceId, to e text/mediaUrl são obrigatórios' });
+      }
+      const msg = await provider.sendMessage({
+        instanceId,
+        to,
+        text: messageContent || '',
+        type: type || 'text',
+        mediaUrl,
+        fileName
+      });
+      res.status(201).json(msg);
+    } catch (err: any) {
+      const notConnected = err instanceof InstanceNotConnectedError;
+      const invalidRecipient = err instanceof InvalidRecipientError;
+      const rejected = err instanceof WhatsAppRejectedMessageError;
+      res.status(notConnected ? 409 : rejected ? 422 : 400).json({
+        error: err.message,
+        ackCode: rejected ? err.ackCode : undefined,
+        code: notConnected
+          ? 'WHATSAPP_INSTANCE_NOT_CONNECTED'
+          : invalidRecipient
+          ? 'INVALID_RECIPIENT'
+          : rejected
+          ? 'WHATSAPP_MESSAGE_REJECTED'
+          : 'MESSAGE_SEND_FAILED'
+      });
+    }
+  });
+
+  router.post('/messages/send-product', requirePermission('contacts', 'write'), async (req, res) => {
+    try {
+      const { instanceId, to, productId } = req.body;
+      if (!instanceId || !to || !productId) {
+        return res.status(400).json({ error: 'instanceId, to e productId são obrigatórios' });
+      }
+      const prod = await db.getProduct(productId);
+      if (!prod) {
+        return res.status(404).json({ error: 'Produto não encontrado no catálogo' });
+      }
+      const msg = await provider.sendMessage({
+        instanceId,
+        to,
+        type: 'product',
+        text: `Produto: ${prod.title}`,
+        productData: {
+          productId: prod.id,
+          title: prod.title,
+          price: prod.price,
+          currency: prod.currency,
+          imageUrl: prod.imageUrl,
+          description: prod.description
+        }
+      });
+      res.status(201).json(msg);
+    } catch (err: any) {
+      const notConnected = err instanceof InstanceNotConnectedError;
+      const invalidRecipient = err instanceof InvalidRecipientError;
+      const rejected = err instanceof WhatsAppRejectedMessageError;
+      res.status(notConnected ? 409 : rejected ? 422 : 400).json({
+        error: err.message,
+        ackCode: rejected ? err.ackCode : undefined,
+        code: notConnected
+          ? 'WHATSAPP_INSTANCE_NOT_CONNECTED'
+          : invalidRecipient
+          ? 'INVALID_RECIPIENT'
+          : rejected
+          ? 'WHATSAPP_MESSAGE_REJECTED'
+          : 'MESSAGE_SEND_FAILED'
+      });
+    }
+  });
+
+  router.post('/messages/send-interactive', requirePermission('contacts', 'write'), async (req, res) => {
+    try {
+      const { instanceId, to, interactiveData } = req.body;
+      if (!instanceId || !to || !interactiveData) {
+        return res.status(400).json({ error: 'instanceId, to e interactiveData são obrigatórios' });
+      }
+      const msg = await provider.sendMessage({
+        instanceId,
+        to,
+        type: 'interactive',
+        text: interactiveData.header || 'Escolha uma opção:',
+        interactiveData
+      });
+      res.status(201).json(msg);
+    } catch (err: any) {
+      const notConnected = err instanceof InstanceNotConnectedError;
+      const invalidRecipient = err instanceof InvalidRecipientError;
+      const rejected = err instanceof WhatsAppRejectedMessageError;
+      res.status(notConnected ? 409 : rejected ? 422 : 400).json({
+        error: err.message,
+        ackCode: rejected ? err.ackCode : undefined,
+        code: notConnected
+          ? 'WHATSAPP_INSTANCE_NOT_CONNECTED'
+          : invalidRecipient
+          ? 'INVALID_RECIPIENT'
+          : rejected
+          ? 'WHATSAPP_MESSAGE_REJECTED'
+          : 'MESSAGE_SEND_FAILED'
+      });
+    }
+  });
+
+  router.post('/messages/simulate-incoming', requireAuth(['super_admin', 'admin']), async (req, res) => {
+    try {
+      const { instanceId, from, name, content, type, mediaUrl } = req.body;
+      if (!instanceId || !from || !content) {
+        return res.status(400).json({ error: 'Campos instanceId, from e content são obrigatórios' });
+      }
+      const isLid = String(from).includes('@lid');
+      const chatJid = String(from).includes('@') ? String(from) : `${String(from).replace(/\D/g, '')}@s.whatsapp.net`;
+      const displayPhone = isLid ? `LID:${chatJid.split('@')[0]}` : chatJid.split('@')[0];
+
+      const msg = await orchestrator.handleIncomingConversationMessage({
+        instanceId,
+        chatJid,
+        senderPhone: isLid ? undefined : displayPhone,
+        displayPhone,
+        pushName: name || 'Contato Teste',
+        content,
+        type: type || 'text',
+        mediaUrl
+      });
+      res.status(201).json(msg);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.get('/messages/:conversationId', async (req, res) => {
+    try {
+      const msgs = await db.getMessages(req.params.conversationId);
+      res.json(msgs);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Falha ao buscar mensagens';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  return router;
+}

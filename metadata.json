@@ -1,0 +1,8 @@
+{
+  "name": "Remix WhatsBot",
+  "description": "Plataforma completa de automação de WhatsApp com Baileys, CRM Kanban, Atendimento Multi-agente, Chatbot com IA, Webhooks e SDK modular.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

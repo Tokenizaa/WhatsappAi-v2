@@ -1,0 +1,13 @@
+# Exclude from Render build context
+.git
+.gitignore
+README.md
+CLAUDE.md
+render.yaml
+.renderignore
+.env*
+!.env.example
+data/
+sessions/
+*.sqlite
+*.log

@@ -1,0 +1,875 @@
+import express from 'express';
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import { pgRepo } from './src/db/repository.ts';
+import {
+  deleteUserById,
+  getOrCreateUser,
+  listSystemUsers,
+  mapDbUserToSystemUser,
+  updateUserById,
+} from './src/db/users.ts';
+import {
+  requireAuth,
+  requirePermission,
+  verifyAndSyncFirebaseToken,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import {
+  CrmOrchestrator,
+  createDbOutboundStore,
+  createDbProviderMessagePersistence,
+} from './src/server/crm-orchestrator.ts';
+import { EventBus } from './src/server/whatsapp/observability.ts';
+import { WhatsAppProvider } from './src/server/whatsapp/whatsapp-provider.ts';
+import { createWhatsAppApiRouter } from './src/server/whatsapp/api-adapter.ts';
+import { aiService } from './src/server/ai-service.ts';
+import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
+import type { UserRole } from './src/types/index.ts';
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+const eventBus = new EventBus();
+const whatsappProvider = new WhatsAppProvider({
+  outboundStore: createDbOutboundStore(pgRepo),
+  providerMessageStore: createDbProviderMessagePersistence(pgRepo),
+});
+const crmOrchestrator = new CrmOrchestrator(whatsappProvider, eventBus, pgRepo);
+
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Request logging middleware (without exposing credentials)
+app.use((req, _res, next) => {
+  if (req.path.startsWith('/api') && !req.path.includes('/events') && !req.path.includes('/auth')) {
+    console.log(`[API] ${req.method} ${req.path}`);
+  }
+  next();
+});
+
+// ==========================================
+// HEALTH CHECK (público - sem consultas eager ao banco)
+// ==========================================
+app.get(['/api/health', '/healthz'], (_req, res) => {
+  res.status(200).json({
+    status: 'healthy',
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// ==========================================
+// REAL-TIME SERVER-SENT EVENTS (SSE)
+// ==========================================
+app.get('/api/events', async (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (!token) {
+    return res.status(401).json({ error: 'Não autenticado', code: 'UNAUTHORIZED' });
+  }
+
+  try {
+    const { systemUser } = await verifyAndSyncFirebaseToken(token);
+    if (systemUser.status !== 'active') {
+      return res.status(403).json({ error: 'Usuário inativo', code: 'FORBIDDEN' });
+    }
+  } catch (err) {
+    console.error('[SSE] Token verification failed:', err);
+    return res.status(401).json({ error: 'Token inválido ou expirado', code: 'UNAUTHORIZED' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  res.write(`data: ${JSON.stringify({ event: 'connected', timestamp: new Date().toISOString() })}\n\n`);
+
+  const listener = (payload: unknown) => {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  eventBus.on('event', listener);
+
+  const heartbeat = setInterval(() => {
+    res.write(': heartbeat\n\n');
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    eventBus.off('event', listener);
+  });
+});
+
+// ==========================================
+// PROTECTED API MIDDLEWARE (Firebase Auth ID Token)
+// ==========================================
+app.use('/api', requireAuth());
+
+// ==========================================
+// AUTHENTICATED USER PROFILE & RBAC TEAM ROUTES
+// ==========================================
+app.get('/api/auth/me', async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const name = typeof req.user!.name === 'string' ? req.user!.name : undefined;
+    const avatar = typeof req.user!.picture === 'string' ? req.user!.picture : undefined;
+    const dbUser = await getOrCreateUser({ uid, email, name, avatar });
+    res.json({ user: mapDbUserToSystemUser(dbUser) });
+  } catch (error: unknown) {
+    console.error('Failed to sync authenticated user:', error);
+    const message = error instanceof Error ? error.message : 'Failed to load user profile';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get('/api/auth/users', requireAuth(['super_admin', 'admin']), async (_req, res) => {
+  try {
+    const users = await listSystemUsers();
+    res.json(users);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to load users';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.put('/api/auth/users/:id', requireAuth(['super_admin']), async (req: AuthRequest, res) => {
+  try {
+    const numericId = Number(req.params.id);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      return res.status(400).json({ error: 'ID de usuário inválido' });
+    }
+    const { name, email, role, status, avatar } = req.body as {
+      name?: string;
+      email?: string;
+      role?: UserRole;
+      status?: 'active' | 'inactive';
+      avatar?: string;
+    };
+    const updated = await updateUserById(numericId, { name, email, role, status, avatar });
+    if (!updated) return res.status(404).json({ error: 'Usuário não encontrado' });
+    await pgRepo.addLog('info', 'auth', `Usuário atualizado: ${updated.email} por ${req.auth!.user.email}`);
+    res.json(updated);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update user';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete('/api/auth/users/:id', requireAuth(['super_admin']), async (req: AuthRequest, res) => {
+  try {
+    const numericId = Number(req.params.id);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      return res.status(400).json({ error: 'ID de usuário inválido' });
+    }
+    if (String(numericId) === req.auth!.user.id) {
+      return res.status(400).json({ error: 'Não pode excluir a si mesmo' });
+    }
+    const success = await deleteUserById(numericId);
+    if (!success) return res.status(404).json({ error: 'Usuário não encontrado' });
+    await pgRepo.addLog('info', 'auth', `Usuário excluído: ${req.params.id} por ${req.auth!.user.email}`);
+    res.json({ message: 'Usuário excluído com sucesso' });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete user';
+    res.status(500).json({ error: message });
+  }
+});
+
+// ==========================================
+// REST API ENDPOINTS (Cloud SQL PostgreSQL + Drizzle)
+// ==========================================
+
+// --- WhatsApp Instances & Messaging (Baileys) ---
+app.use(
+  '/api',
+  createWhatsAppApiRouter({
+    provider: whatsappProvider,
+    db: pgRepo,
+    orchestrator: crmOrchestrator,
+  }),
+);
+
+// --- Product Catalog ---
+app.get('/api/catalog', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getProducts());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load catalog' });
+  }
+});
+
+app.post('/api/catalog', requirePermission('catalog', 'write'), async (req, res) => {
+  try {
+    const { title, price, description, imageUrl, sku, inStock, category } = req.body;
+    if (!title || price === undefined) {
+      return res.status(400).json({ error: 'Título e preço são obrigatórios' });
+    }
+    const prod = await pgRepo.createProduct({
+      title,
+      price: Number(price),
+      currency: 'BRL',
+      description: description || '',
+      imageUrl:
+        imageUrl ||
+        'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=600&auto=format&fit=crop&q=80',
+      sku: sku || `SKU-${Date.now().toString(36).toUpperCase()}`,
+      inStock: inStock !== undefined ? inStock : true,
+      category: category || 'Geral',
+      retailerId: `ret_${Date.now().toString(36)}`,
+    });
+    eventBus.broadcast('catalog.updated', prod);
+    res.status(201).json(prod);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create product' });
+  }
+});
+
+app.put('/api/catalog/:id', requirePermission('catalog', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateProduct(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ error: 'Produto não encontrado' });
+    eventBus.broadcast('catalog.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update product' });
+  }
+});
+
+app.delete('/api/catalog/:id', requirePermission('catalog', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteProduct(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Produto não encontrado' });
+    res.json({ message: 'Produto excluído do catálogo' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete product' });
+  }
+});
+
+// --- Campaigns (Baileys) ---
+app.get('/api/campaigns', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getCampaigns());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load campaigns' });
+  }
+});
+
+app.post('/api/campaigns', requirePermission('campaigns', 'write'), async (req, res) => {
+  try {
+    const { name, message, instanceId, targetTags } = req.body;
+    if (!name || !message || !instanceId) {
+      return res.status(400).json({ error: 'Nome, mensagem e instanceId são obrigatórios' });
+    }
+    const inst = await pgRepo.getInstance(instanceId);
+    if (!inst) return res.status(404).json({ error: 'Instância não encontrada' });
+
+    const tags = Array.isArray(targetTags) ? targetTags : [];
+    const allContacts = await pgRepo.getContacts();
+    const eligibleContacts = allContacts.filter(
+      (c) =>
+        c.optInStatus === 'OPT_IN' &&
+        (tags.length === 0 || tags.some((tag: string) => c.tags.includes(tag))),
+    );
+
+    const camp = await pgRepo.createCampaign({
+      name,
+      message,
+      instanceId,
+      status: 'scheduled',
+      audienceCount: eligibleContacts.length,
+      targetTags: tags,
+    });
+    res.status(201).json(camp);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create campaign' });
+  }
+});
+
+app.post('/api/campaigns/:id/start', requirePermission('campaigns', 'write'), async (req, res) => {
+  try {
+    const camp = (await pgRepo.getCampaigns()).find((c) => c.id === req.params.id);
+    if (!camp) return res.status(404).json({ error: 'Campanha não encontrada' });
+    if (camp.status === 'running' || camp.status === 'completed') {
+      return res.status(409).json({ error: 'Esta campanha já foi iniciada ou concluída' });
+    }
+    if (!whatsappProvider.isConnected(camp.instanceId)) {
+      return res.status(409).json({ error: 'A instância WhatsApp da campanha não está conectada' });
+    }
+
+    await pgRepo.updateCampaign(camp.id, { status: 'running' });
+    eventBus.broadcast('campaign.updated', { id: camp.id, status: 'running' });
+
+    const tags: string[] = camp.targetTags || [];
+    const allContacts = await pgRepo.getContacts();
+    const eligibleContacts = allContacts.filter(
+      (c) =>
+        c.optInStatus === 'OPT_IN' &&
+        (tags.length === 0 || tags.some((tag) => c.tags.includes(tag))),
+    );
+    let sent = 0;
+    let failed = 0;
+
+    for (const contact of eligibleContacts) {
+      try {
+        await whatsappProvider.sendMessage({
+          instanceId: camp.instanceId,
+          to: contact.whatsappJid || contact.phone,
+          text: camp.message,
+          type: 'text',
+          campaignId: camp.id,
+        });
+        sent++;
+      } catch (err) {
+        failed++;
+        await pgRepo.addLog(
+          'error',
+          'campaign',
+          `Falha no envio da campanha "${camp.name}" para o contato ${contact.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    await pgRepo.recalculateCampaignStats(camp.id);
+    const updated = await pgRepo.updateCampaign(camp.id, {
+      status: 'completed',
+      sentCount: sent,
+      failedCount: failed,
+      audienceCount: eligibleContacts.length,
+    });
+    eventBus.broadcast('campaign.updated', updated);
+    await pgRepo.addLog(
+      'info',
+      'campaign',
+      `Campanha "${camp.name}" concluída: ${sent} aceitas pelo socket, ${failed} falhas.`,
+    );
+
+    res.json({ message: 'Disparo de campanha concluído', campaign: updated });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to start campaign' });
+  }
+});
+
+// --- Conversations ---
+app.get('/api/conversations', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getConversations());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load conversations' });
+  }
+});
+
+app.get('/api/conversations/:id', async (req, res) => {
+  try {
+    const conv = await pgRepo.getConversation(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    res.json(conv);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load conversation' });
+  }
+});
+
+app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const { agentId, agentName } = req.body;
+    const updated = await pgRepo.updateConversation(req.params.id, {
+      assignedAgentId: agentId,
+      assignedAgentName: agentName,
+    });
+    if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
+    eventBus.broadcast('conversation.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to assign conversation' });
+  }
+});
+
+app.post('/api/conversations/:id/status', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const { status } = req.body;
+    const updated = await pgRepo.updateConversation(req.params.id, { status });
+    if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
+    eventBus.broadcast('conversation.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update conversation status' });
+  }
+});
+
+app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateConversation(req.params.id, { unreadCount: 0 });
+    if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
+    eventBus.broadcast('conversation.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to mark conversation read' });
+  }
+});
+
+app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const conv = await pgRepo.getConversation(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    const updated = await pgRepo.updateConversation(req.params.id, { isFavorite: !conv.isFavorite });
+    eventBus.broadcast('conversation.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update favorite' });
+  }
+});
+
+app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const conv = await pgRepo.getConversation(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
+    const updated = await pgRepo.updateConversation(req.params.id, { isArchived: !conv.isArchived });
+    eventBus.broadcast('conversation.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to archive conversation' });
+  }
+});
+
+// --- Contacts ---
+app.get('/api/contacts', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getContacts());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load contacts' });
+  }
+});
+
+app.post('/api/contacts', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const { name, phone, email, company, tags, notes, source, optInStatus } = req.body;
+    if (!name || !phone) {
+      return res.status(400).json({ error: 'Nome e telefone são obrigatórios' });
+    }
+    const contact = await pgRepo.createContact({
+      name,
+      phone,
+      email,
+      company,
+      tags,
+      notes,
+      source,
+      optInStatus,
+    });
+    eventBus.broadcast('contact.created', contact);
+    res.status(201).json(contact);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create contact' });
+  }
+});
+
+app.put('/api/contacts/:id', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateContact(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ error: 'Contato não encontrado' });
+    eventBus.broadcast('contact.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update contact' });
+  }
+});
+
+app.delete('/api/contacts/:id', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteContact(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Contato não encontrado' });
+    res.json({ message: 'Contato excluído com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete contact' });
+  }
+});
+
+app.post('/api/contacts/import', requirePermission('contacts', 'write'), async (req, res) => {
+  try {
+    const { contacts } = req.body;
+    if (!Array.isArray(contacts)) {
+      return res.status(400).json({ error: 'Lista de contatos inválida' });
+    }
+    const created: any[] = [];
+    for (const item of contacts) {
+      if (item.name && item.phone) {
+        created.push(await pgRepo.createContact(item));
+      }
+    }
+    await pgRepo.addLog('info', 'crm', `${created.length} contatos importados via CSV.`);
+    res.json({ importedCount: created.length, contacts: created });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to import contacts' });
+  }
+});
+
+// --- CRM Leads ---
+app.get('/api/leads', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLeads());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load leads' });
+  }
+});
+
+app.post('/api/leads', requirePermission('leads', 'write'), async (req, res) => {
+  try {
+    const {
+      title,
+      stageId,
+      value,
+      contactName,
+      contactPhone,
+      company,
+      priority,
+      notes,
+      tags,
+      productId,
+      productName,
+      assignedAgentId,
+      assignedAgentName,
+    } = req.body;
+    if (!title || !stageId) {
+      return res.status(400).json({ error: 'Título e etapa do funil são obrigatórios' });
+    }
+    const lead = await pgRepo.createLead({
+      title,
+      stageId,
+      value,
+      contactName,
+      contactPhone,
+      company,
+      priority,
+      notes,
+      tags,
+      productId,
+      productName,
+      assignedAgentId,
+      assignedAgentName,
+    });
+    eventBus.broadcast('lead.created', lead);
+    void crmOrchestrator.dispatchWebhooks('lead.created', lead);
+    res.status(201).json(lead);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create lead' });
+  }
+});
+
+app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateLead(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ error: 'Lead não encontrado' });
+    eventBus.broadcast('lead.updated', updated);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update lead' });
+  }
+});
+
+app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req, res) => {
+  try {
+    const { stageId } = req.body;
+    if (!stageId) return res.status(400).json({ error: 'stageId é obrigatório' });
+    const lead = await pgRepo.moveLeadStage(req.params.id, stageId);
+    if (!lead) return res.status(404).json({ error: 'Lead não encontrado' });
+    eventBus.broadcast('lead.moved', lead);
+    void crmOrchestrator.dispatchWebhooks('lead.moved', lead);
+    res.json(lead);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to move lead' });
+  }
+});
+
+app.delete('/api/leads/:id', requirePermission('leads', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteLead(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Lead não encontrado' });
+    res.json({ message: 'Lead excluído com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete lead' });
+  }
+});
+
+// --- Pipelines ---
+app.get('/api/pipelines', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getPipelines());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load pipelines' });
+  }
+});
+
+// --- Automations ---
+app.get('/api/automations', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAutomations());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load automations' });
+  }
+});
+
+app.post('/api/automations', requirePermission('automations', 'write'), async (req, res) => {
+  try {
+    const { title, description, trigger, triggerConfig, actions, isActive } = req.body;
+    if (!title || !trigger) {
+      return res.status(400).json({ error: 'Título e gatilho são obrigatórios' });
+    }
+    const rule = await pgRepo.createAutomation({
+      title,
+      description: description || '',
+      trigger,
+      triggerConfig: triggerConfig || {},
+      actions: actions || [],
+      isActive: isActive !== undefined ? isActive : true,
+    });
+    res.status(201).json(rule);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create automation' });
+  }
+});
+
+app.put('/api/automations/:id', requirePermission('automations', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateAutomation(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ error: 'Regra de automação não encontrada' });
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update automation' });
+  }
+});
+
+app.delete('/api/automations/:id', requirePermission('automations', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteAutomation(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Regra de automação não encontrada' });
+    res.json({ message: 'Automação excluída com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete automation' });
+  }
+});
+
+// --- Chatbot ---
+app.get('/api/chatbot', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getChatbotConfig());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load chatbot config' });
+  }
+});
+
+app.put('/api/chatbot', requirePermission('chatbot', 'write'), async (req, res) => {
+  try {
+    const updated = await pgRepo.updateChatbotConfig(req.body);
+    res.json(updated);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update chatbot config' });
+  }
+});
+
+// --- AI Copilot Suggestion ---
+app.post('/api/ai/suggest', async (req, res) => {
+  try {
+    const { message, context, prompt } = req.body;
+    const reply = await aiService.generateChatbotReply(message || '', context || [], prompt);
+    res.json({ suggestion: reply });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- Webhooks ---
+app.get('/api/webhooks', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getWebhooks());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load webhooks' });
+  }
+});
+
+app.post('/api/webhooks', requirePermission('webhooks', 'write'), async (req, res) => {
+  try {
+    const { url, description, events, secret } = req.body;
+    if (!url) return res.status(400).json({ error: 'URL é obrigatória' });
+    try {
+      await validatePublicHttpUrl(url);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message || 'URL de webhook inválida' });
+    }
+    const wh = await pgRepo.createWebhook({
+      url,
+      description: description || '',
+      events: events || ['*'],
+      secret: secret || `whsec_${crypto.randomBytes(32).toString('hex')}`,
+      isActive: true,
+    });
+    res.status(201).json(wh);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create webhook' });
+  }
+});
+
+app.delete('/api/webhooks/:id', requirePermission('webhooks', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteWebhook(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Webhook não encontrado' });
+    res.json({ message: 'Webhook excluído com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete webhook' });
+  }
+});
+
+app.post('/api/webhooks/:id/test', requirePermission('webhooks', 'write'), async (req, res) => {
+  try {
+    const wh = (await pgRepo.getWebhooks()).find((w) => w.id === req.params.id);
+    if (!wh) return res.status(404).json({ error: 'Webhook não encontrado' });
+    if (!wh.isActive) return res.status(409).json({ error: 'Ative o webhook antes de testar' });
+
+    const results = await crmOrchestrator.dispatchWebhooks(
+      'ping.test',
+      {
+        test: true,
+        webhookId: wh.id,
+        timestamp: new Date().toISOString(),
+        message: 'Disparo de teste da plataforma WhatsBot',
+      },
+      wh.id,
+    );
+    const delivery = results[0];
+
+    if (!delivery?.ok) {
+      return res.status(502).json({
+        error: 'O endpoint não confirmou o recebimento do teste',
+        delivery: delivery || null,
+      });
+    }
+
+    res.json({ message: 'Webhook respondeu com sucesso', webhook: wh, delivery });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to test webhook' });
+  }
+});
+
+app.get('/api/webhooks/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getWebhookLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load webhook logs' });
+  }
+});
+
+// --- Analytics ---
+app.get('/api/analytics', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getAnalyticsSummary());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
+  }
+});
+
+// --- Users & Team ---
+app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getUsers());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- API Keys ---
+app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getApiKeys());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load API keys' });
+  }
+});
+
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), (_req, res) => {
+  res.status(501).json({
+    error: 'Autenticação por API key ainda não está implementada. Use um token de ID do Firebase.',
+  });
+});
+
+app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
+  try {
+    const success = await pgRepo.deleteApiKey(req.params.id);
+    if (!success) return res.status(404).json({ error: 'Chave não encontrada' });
+    res.json({ message: 'Chave removida com sucesso' });
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete API key' });
+  }
+});
+
+// --- Logs ---
+app.get('/api/logs', async (_req, res) => {
+  try {
+    res.json(await pgRepo.getLogs());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
+  }
+});
+
+// ==========================================
+// VITE DEV SERVER OR STATIC ASSETS
+// ==========================================
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+
+    app.use(vite.middlewares);
+
+    app.use('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
+        isProduction ? 'production' : 'development'
+      } mode`,
+    );
+    void whatsappProvider.start().catch((err) => {
+      console.error('[WhatsBot] Failed to recover persisted WhatsApp sessions:', err);
+    });
+  });
+
+  const handleShutdown = async (signal: string) => {
+    console.log(`[WhatsBot] Received ${signal}; closing sockets without logging out...`);
+    await whatsappProvider.stop().catch(() => undefined);
+    server.close(() => process.exit(0));
+  };
+
+  process.once('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[WhatsBot] Startup failed:', err);
+});
