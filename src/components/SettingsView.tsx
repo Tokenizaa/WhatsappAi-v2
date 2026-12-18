@@ -12,7 +12,7 @@ import {
   Server,
   X
 } from 'lucide-react';
-import { ApiKey } from '../types';
+import { ApiKey, SystemSettings } from '../types';
 import { api } from '../services/api';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -23,34 +23,75 @@ export const SettingsView: React.FC = () => {
   const [newKeyName, setNewKeyName] = useState('');
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
 
-  // General settings state
+  // Persisted system settings
   const [orgName, setOrgName] = useState('Matriz Corporativa - WhatsBot');
-  const [timezone, setTimezone] = useState('America/Sao_Paulo (UTC-3)');
-  const [autoArchiveDays, setAutoArchiveDays] = useState('30');
-  const [keepAliveSeconds, setKeepAliveSeconds] = useState('25');
-  const [maxConcurrency, setMaxConcurrency] = useState('10');
+  const [timezone, setTimezone] = useState('America/Sao_Paulo');
+  const [campaignDelayMs, setCampaignDelayMs] = useState('3500');
   const [isSaved, setIsSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [deleteKeyId, setDeleteKeyId] = useState<string | null>(null);
 
   useEffect(() => {
-    api.getApiKeys().then(data => setApiKeys(data)).catch(() => {});
+    void api.getApiKeys()
+      .then(data => setApiKeys(data))
+      .catch(err => setSettingsError(err instanceof Error ? err.message : 'Falha ao carregar chaves de API.'));
+    void api.getSettings()
+      .then((settings: SystemSettings) => {
+        setOrgName(settings.orgName);
+        setTimezone(settings.timezone);
+        setCampaignDelayMs(String(settings.campaignDelayMs));
+      })
+      .catch(err => setSettingsError(err instanceof Error ? err.message : 'Falha ao carregar configurações.'))
+      .finally(() => setSettingsLoading(false));
   }, []);
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    setSettingsError(null);
+    try {
+      const saved = await api.updateSettings({
+        orgName,
+        timezone,
+        campaignDelayMs: Number(campaignDelayMs)
+      });
+      setOrgName(saved.orgName);
+      setTimezone(saved.timezone);
+      setCampaignDelayMs(String(saved.campaignDelayMs));
+      setIsSaved(true);
+      setTimeout(() => setIsSaved(false), 2500);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Falha ao salvar configurações.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newKeyName) return;
-
-    const res = await api.createApiKey(newKeyName, ['*']);
-    setGeneratedKey(res.key);
-    const updated = await api.getApiKeys();
-    setApiKeys(updated);
+    if (!newKeyName.trim()) return;
+    setSettingsError(null);
+    try {
+      const res = await api.createApiKey(newKeyName.trim(), ['*']);
+      setGeneratedKey(res.key);
+      const updated = await api.getApiKeys();
+      setApiKeys(updated);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Falha ao criar chave de API.');
+    }
   };
 
   const handleDeleteKey = async (id: string) => {
-    await api.deleteApiKey(id);
-    const updated = await api.getApiKeys();
-    setApiKeys(updated);
-    setDeleteKeyId(null);
+    setSettingsError(null);
+    try {
+      await api.deleteApiKey(id);
+      const updated = await api.getApiKeys();
+      setApiKeys(updated);
+      setDeleteKeyId(null);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Falha ao revogar chave de API.');
+    }
   };
 
   const copyKey = (val: string, id: string) => {
@@ -75,16 +116,20 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <button
-          onClick={() => {
-            setIsSaved(true);
-            setTimeout(() => setIsSaved(false), 2000);
-          }}
-          className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition"
+          onClick={() => void handleSave()}
+          disabled={isSaving || settingsLoading}
+          className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition disabled:opacity-50"
         >
           {isSaved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-          <span>{isSaved ? 'Configurações Salvas!' : 'Salvar Alterações'}</span>
+          <span>{isSaving ? 'Salvando...' : isSaved ? 'Salvo no banco' : 'Salvar Alterações'}</span>
         </button>
       </div>
+
+      {settingsError && (
+        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/50 text-rose-200 text-xs">
+          {settingsError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Organization & Security */}
@@ -115,53 +160,37 @@ export const SettingsView: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-gray-400 mb-1">Política de Retenção de Mensagens (dias)</label>
-              <input
-                type="number"
-                value={autoArchiveDays}
-                onChange={e => setAutoArchiveDays(e.target.value)}
-                className="w-full bg-[#0F172A] border border-[#334155] rounded-lg px-3 py-2 text-white"
-              />
-              <span className="text-[10px] text-gray-500 mt-1 block">Conforme LGPD, mensagens antigas podem ser arquivadas automaticamente.</span>
-            </div>
+
           </div>
 
-          {/* Engine Parameters */}
+          {/* Campaign runtime setting */}
           <div className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 space-y-4 text-xs">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Server className="w-4 h-4 text-emerald-400" />
-              <span>Parâmetros do Motor WhatsApp Baileys</span>
+              <span>Execução de Campanhas</span>
             </h2>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-gray-400 mb-1">Keep-Alive Heartbeat (s)</label>
-                <input
-                  type="number"
-                  value={keepAliveSeconds}
-                  onChange={e => setKeepAliveSeconds(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] rounded-lg px-3 py-2 text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-gray-400 mb-1">Concorrência Máxima</label>
-                <input
-                  type="number"
-                  value={maxConcurrency}
-                  onChange={e => setMaxConcurrency(e.target.value)}
-                  className="w-full bg-[#0F172A] border border-[#334155] rounded-lg px-3 py-2 text-white"
-                />
-              </div>
+            <div>
+              <label className="block text-gray-400 mb-1">Intervalo base entre mensagens (ms)</label>
+              <input
+                type="number"
+                min="1000"
+                max="60000"
+                step="500"
+                value={campaignDelayMs}
+                onChange={e => setCampaignDelayMs(e.target.value)}
+                className="w-full bg-[#0F172A] border border-[#334155] rounded-lg px-3 py-2 text-white"
+              />
+              <span className="text-[10px] text-gray-500 mt-1 block">
+                Aplicado pelo worker às próximas campanhas. Faixa permitida: 1.000 a 60.000 ms, com variação adicional entre envios.
+              </span>
             </div>
-
             <div className="p-3 rounded-xl bg-[#0F172A] border border-[#1E293B] space-y-1">
               <div className="flex items-center space-x-1.5 text-emerald-400 font-semibold">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Anti-Bloqueio & Adaptador Modular</span>
+                <span>Comportamento atual do worker</span>
               </div>
               <p className="text-[11px] text-gray-400 leading-relaxed">
-                O motor utiliza backoff exponencial e intervalos humanizados entre envios, com fila ordenada e reconexão automática no protocolo Baileys Multi-Device.
+                As campanhas são processadas sequencialmente neste processo. Uma reinicialização interrompe a execução em andamento; o sistema não retoma automaticamente os destinatários.
               </p>
             </div>
           </div>
