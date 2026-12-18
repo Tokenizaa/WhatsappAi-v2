@@ -7,7 +7,8 @@ import {
   Clock,
   X,
   Phone,
-  AlertTriangle
+  AlertTriangle,
+  PauseCircle
 } from 'lucide-react';
 import { Campaign, WhatsAppInstance, Pipeline } from '../types';
 import { api } from '../services/api';
@@ -95,6 +96,19 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
     }
   };
 
+  const handleCancelCampaign = async (id: string) => {
+    setIsStartingId(id);
+    setCampaignError(null);
+    try {
+      await api.cancelCampaign(id);
+      onRefresh();
+    } catch (err: any) {
+      setCampaignError(err?.message || 'Falha ao cancelar campanha.');
+    } finally {
+      setIsStartingId(null);
+    }
+  };
+
   return (
     <div className="h-full flex flex-col bg-[#0B1120] overflow-y-auto p-6 space-y-6">
       {/* Header */}
@@ -159,6 +173,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
           const inst = instances.find(i => i.id === camp.instanceId);
           const isRunning = camp.status === 'running';
           const isCompleted = camp.status === 'completed';
+          const isCancelled = camp.status === 'cancelled';
           const deliveryRate = camp.sentCount > 0 ? Math.round((camp.deliveredCount / camp.sentCount) * 100) : 0;
           const readRate = camp.deliveredCount > 0 ? Math.round((camp.readCount / camp.deliveredCount) * 100) : 0;
 
@@ -178,7 +193,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                         ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30 animate-pulse'
                         : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                     }`}>
-                      {camp.status === 'completed' ? 'Concluída' : camp.status === 'running' ? 'Em Disparo...' : 'Agendada'}
+                      {isCompleted ? 'Concluída' : isCancelled ? 'Cancelada' : isRunning ? 'Em Disparo...' : 'Agendada'}
                     </span>
                   </div>
 
@@ -190,16 +205,25 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
                   </p>
                 </div>
 
-                {camp.status !== 'completed' && connectedInstances.length > 0 && (
+                {isRunning ? (
+                  <button
+                    onClick={() => handleCancelCampaign(camp.id)}
+                    disabled={isStartingId === camp.id}
+                    className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold shadow transition disabled:opacity-50"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    <span>{isStartingId === camp.id ? 'Cancelando...' : 'Cancelar fila'}</span>
+                  </button>
+                ) : !isCompleted && !isCancelled && connectedInstances.length > 0 ? (
                   <button
                     onClick={() => handleStartCampaign(camp.id)}
-                    disabled={isStartingId === camp.id || isRunning}
+                    disabled={isStartingId === camp.id}
                     className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition disabled:opacity-50"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>{isRunning ? 'Processando Fila...' : 'Iniciar Disparos'}</span>
+                    <span>{isStartingId === camp.id ? 'Iniciando...' : 'Iniciar Disparos'}</span>
                   </button>
-                )}
+                ) : null}
               </div>
 
               {/* Progress and KPIs */}
