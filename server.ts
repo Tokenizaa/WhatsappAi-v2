@@ -26,6 +26,7 @@ import { WhatsAppProvider } from './src/server/whatsapp/whatsapp-provider.ts';
 import { createWhatsAppApiRouter } from './src/server/whatsapp/api-adapter.ts';
 import { aiService } from './src/server/ai-service.ts';
 import { CampaignWorker } from './src/server/campaign-worker.ts';
+import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
 import type { UserRole } from './src/types/index.ts';
 
@@ -35,6 +36,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 const eventBus = new EventBus();
 const whatsappProvider = new WhatsAppProvider({
+  authBackend: pgAuthBackend,
   mediaStorage: pgRepo,
   outboundStore: createDbOutboundStore(pgRepo),
   providerMessageStore: createDbProviderMessagePersistence(pgRepo),
