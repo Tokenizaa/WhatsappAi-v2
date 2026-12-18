@@ -822,10 +822,28 @@ app.get('/api/apikeys', requirePermission('apikeys', 'read'), async (_req, res) 
   }
 });
 
-app.post('/api/apikeys', requirePermission('apikeys', 'write'), (_req, res) => {
-  res.status(501).json({
-    error: 'Autenticação por API key ainda não está implementada. Use um token de ID do Firebase.',
-  });
+app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: AuthRequest, res) => {
+  try {
+    if (req.auth?.user.id.startsWith('apikey:')) {
+      return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
+    }
+    const { name, permissions } = req.body as { name?: string; permissions?: string[] };
+    if (!name?.trim()) {
+      return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
+    }
+    if (permissions !== undefined && (!Array.isArray(permissions) || !permissions.every((item) => typeof item === 'string'))) {
+      return res.status(400).json({ error: 'Permissões inválidas.' });
+    }
+    const created = await pgRepo.createApiKey({
+      name: name.trim(),
+      permissions: permissions?.length ? permissions : ['*'],
+      createdByUserId: req.auth?.dbUser?.id,
+    });
+    await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
+    res.status(201).json(created);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao criar chave de API.' });
+  }
 });
 
 app.delete('/api/apikeys/:id', requirePermission('apikeys', 'write'), async (req, res) => {
