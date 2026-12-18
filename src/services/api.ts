@@ -413,6 +413,10 @@ export const api = {
   async createAgentTask(data:any): Promise<any> { return apiFetch('/api/agent-tasks',{method:'POST',body:JSON.stringify(data)}); },
   async executeAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/execute`,{method:'POST'},120000); },
   async getAgentRuns(): Promise<any[]> { return apiFetch('/api/agent-runs'); },
+  async planAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/plan`,{method:'POST'},120000); },
+  async getAgentApprovals(): Promise<any[]> { return apiFetch('/api/agent-approvals'); },
+  async decideAgentApproval(id:string,decision:string,note=''): Promise<any> { return apiFetch(`/api/agent-approvals/${id}/decision`,{method:'POST',body:JSON.stringify({decision,note})},180000); },
+  async getAgentActivity(): Promise<any[]> { return apiFetch('/api/agent-activity'); },
   // --- Webhooks ---
   async getWebhooks(): Promise<WebhookEndpoint[]> {
     return apiFetch('/api/webhooks');
