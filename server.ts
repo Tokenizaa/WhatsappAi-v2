@@ -872,16 +872,15 @@ app.post('/api/apikeys', requirePermission('apikeys', 'write'), async (req: Auth
     if (req.auth?.user.id.startsWith('apikey:')) {
       return res.status(403).json({ error: 'Uma API key não pode criar outra chave.' });
     }
-    const { name, permissions } = req.body as { name?: string; permissions?: string[] };
+    const { name } = req.body as { name?: string };
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Informe um nome para a chave de API.' });
     }
-    if (permissions !== undefined && (!Array.isArray(permissions) || !permissions.every((item) => typeof item === 'string'))) {
-      return res.status(400).json({ error: 'Permissões inválidas.' });
-    }
     const created = await pgRepo.createApiKey({
       name: name.trim(),
-      permissions: permissions?.length ? permissions : ['*'],
+      // Until per-route scopes are enforced consistently, issue only explicit
+      // full-access integration keys rather than implying narrower permissions.
+      permissions: ['*'],
       createdByUserId: req.auth?.dbUser?.id,
     });
     await pgRepo.addLog('info', 'auth', `Chave de API criada: ${name.trim()} por ${req.auth!.user.email}`);
