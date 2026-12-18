@@ -17,6 +17,43 @@ import type {
 
 type MaybePromise<T> = T | Promise<T>;
 
+function isWithinBusinessHours(hours: {
+  enabled: boolean;
+  start: string;
+  end: string;
+  workDays: number[];
+  timezone?: string;
+}): boolean {
+  if (!hours?.enabled) return true;
+  const parseMinutes = (value: string) => {
+    const match = /^(\\d{2}):(\\d{2})$/.exec(value || '');
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    return hour <= 23 && minute <= 59 ? hour * 60 + minute : null;
+  };
+  const start = parseMinutes(hours.start);
+  const end = parseMinutes(hours.end);
+  if (start === null || end === null || start >= end) return true;
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: hours.timezone || 'America/Sao_Paulo',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const day = ({ Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 } as Record<string, number>)[values.weekday];
+    const current = Number(values.hour) * 60 + Number(values.minute);
+    return hours.workDays.includes(day) && current >= start && current < end;
+  } catch {
+    // Invalid time-zone configuration should not silently block customer messages.
+    return true;
+  }
+}
+
 export type OrchestratorRepository = {
   [K in keyof PostgresRepository]: PostgresRepository[K] extends (...args: infer A) => Promise<infer R>
     ? (...args: A) => MaybePromise<R>
@@ -347,7 +384,13 @@ export class CrmOrchestrator {
     });
 
     if (this.provider.isConnected(params.instanceId)) {
-      void this.runAutomationsAndChatbot(params.instanceId, conv, contact.id, params.content).catch((error) => {
+      void this.runAutomationsAndChatbot(
+        params.instanceId,
+        conv,
+        contact.id,
+        params.content,
+        !existingConversation
+      ).catch((error) => {
         console.error('[CrmOrchestrator] Automation/chatbot execution failed:', error);
       });
     }
@@ -359,7 +402,8 @@ export class CrmOrchestrator {
     instanceId: string,
     conv: Conversation,
     contactId: string,
-    content: string
+    content: string,
+    isNewConversation: boolean
   ): Promise<void> {
     const lower = content.toLowerCase();
     const automations = (await this.database.getAutomations()).filter((a) => a.isActive);
@@ -407,6 +451,31 @@ export class CrmOrchestrator {
     const chatbot = await this.database.getChatbotConfig();
     // Once a human operator owns the conversation, automatic chatbot replies must pause.
     if (!chatbot.enabled || conv.assignedAgentId) return;
+
+    if (!isWithinBusinessHours(chatbot.businessHours)) {
+      const now = new Date();
+      const lastOutOfOfficeAt = conv.lastOutOfOfficeAt ? new Date(conv.lastOutOfOfficeAt).getTime() : 0;
+      const alreadyNotified = Number.isFinite(lastOutOfOfficeAt) && now.getTime() - lastOutOfOfficeAt < 24 * 60 * 60 * 1000;
+      if (!alreadyNotified && chatbot.outOfOfficeMessage?.trim()) {
+        await this.provider.sendMessage({
+          instanceId,
+          to: conv.whatsappJid || conv.contactPhone,
+          type: 'text',
+          text: chatbot.outOfOfficeMessage.trim()
+        });
+        await this.database.updateConversation(conv.id, { lastOutOfOfficeAt: now.toISOString() });
+      }
+      return;
+    }
+
+    if (isNewConversation && chatbot.welcomeMessage?.trim()) {
+      await this.provider.sendMessage({
+        instanceId,
+        to: conv.whatsappJid || conv.contactPhone,
+        type: 'text',
+        text: chatbot.welcomeMessage.trim()
+      });
+    }
 
     const menuOption = chatbot.menuOptions.find((opt) => opt.key.trim() === content.trim());
     if (menuOption) {
