@@ -437,7 +437,8 @@ export class AuthStorage {
 
     let probe: DatabaseSync | null = null;
     try {
-      probe = new DatabaseSync(dbPath);
+      const SqliteDatabase = getDatabaseSync();
+      probe = new SqliteDatabase(dbPath);
       const tableCheck = probe
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='creds'")
         .get() as { name?: string } | undefined;
