@@ -410,7 +410,7 @@ export const api = {
   async createAgent(data:any): Promise<any> { return apiFetch('/api/agents',{method:'POST',body:JSON.stringify(data)}); },
   async updateAgent(id:string,data:any): Promise<any> { return apiFetch(`/api/agents/${id}`,{method:'PUT',body:JSON.stringify(data)}); },
   async getAgentTasks(): Promise<any[]> { return apiFetch('/api/agent-tasks'); },
-  async createAgentTask(data:any): Promise<any> { return apiFetch('/api/agent-tasks',{method:'POST',body:JSON.stringify(data)}); },
+  async createAgentTask(data:any): Promise<any> { return apiFetch('/api/agent-tasks',{method:'POST',body:JSON.stringify(data)},120000); },
   async executeAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/execute`,{method:'POST'},120000); },
   async getAgentRuns(): Promise<any[]> { return apiFetch('/api/agent-runs'); },
   async planAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/plan`,{method:'POST'},120000); },
