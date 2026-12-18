@@ -29,7 +29,7 @@ import { aiService } from './src/server/ai-service.ts';
 import { CampaignWorker } from './src/server/campaign-worker.ts';
 import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
-import type { UserRole } from './src/types/index.ts';
+import type { SystemSettings, UserRole } from './src/types/index.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -810,6 +810,51 @@ app.get('/api/users', requirePermission('users', 'read'), async (_req, res) => {
     res.json(await pgRepo.getUsers());
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load users' });
+  }
+});
+
+// --- System Settings ---
+app.get('/api/settings', requirePermission('settings', 'read'), async (_req, res) => {
+  try {
+    res.json(await pgRepo.getSettings());
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao carregar configurações' });
+  }
+});
+
+app.put('/api/settings', requirePermission('settings', 'write'), async (req, res) => {
+  try {
+    const body = req.body as Partial<SystemSettings>;
+    const updates: Partial<SystemSettings> = {};
+    if (body.orgName !== undefined) {
+      if (typeof body.orgName !== 'string' || !body.orgName.trim() || body.orgName.trim().length > 120) {
+        return res.status(400).json({ error: 'Nome da organização inválido.' });
+      }
+      updates.orgName = body.orgName.trim();
+    }
+    if (body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || !body.timezone.trim()) {
+        return res.status(400).json({ error: 'Fuso horário inválido.' });
+      }
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: body.timezone.trim() });
+      } catch {
+        return res.status(400).json({ error: 'Fuso horário não reconhecido.' });
+      }
+      updates.timezone = body.timezone.trim();
+    }
+    if (body.campaignDelayMs !== undefined) {
+      const delay = Number(body.campaignDelayMs);
+      if (!Number.isInteger(delay) || delay < 1000 || delay > 60000) {
+        return res.status(400).json({ error: 'O intervalo de campanha deve estar entre 1.000 e 60.000 ms.' });
+      }
+      updates.campaignDelayMs = delay;
+    }
+    const settings = await pgRepo.updateSettings(updates);
+    await pgRepo.addLog('info', 'auth', `Configurações do sistema atualizadas por ${(req as AuthRequest).auth?.user.email || 'usuário'}`);
+    res.json(settings);
+  } catch (error: unknown) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao salvar configurações' });
   }
 });
 
