@@ -6,25 +6,77 @@ import {
   ShieldCheck, 
   Mail, 
   Trash2, 
-  Edit3, 
   CheckCircle2, 
   X,
   Shield,
   Key
 } from 'lucide-react';
 import { SystemUser } from '../types';
+import { api } from '../services/api';
 
 interface UsersViewProps {
   users: SystemUser[];
   currentUser: SystemUser;
+  onRefresh: () => void;
 }
 
-export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
+export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser, onRefresh }) => {
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<SystemUser['role']>('agent');
   const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isSubmittingInvite, setIsSubmittingInvite] = useState(false);
+
+  const handleInvite = async () => {
+    if (!inviteName.trim() || !inviteEmail.trim()) {
+      setActionError('Informe o nome e o e-mail do usuário.');
+      return;
+    }
+    setIsSubmittingInvite(true);
+    setActionError(null);
+    try {
+      await api.inviteUser({
+        name: inviteName.trim(),
+        email: inviteEmail.trim(),
+        role: inviteRole
+      });
+      setInviteFeedback(
+        `Acesso pré-cadastrado para ${inviteEmail.trim()}. A pessoa deve entrar no WhatsBot com essa mesma conta Google.`
+      );
+      setInviteName('');
+      setInviteEmail('');
+      setInviteRole('agent');
+      setInviteModalOpen(false);
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Não foi possível pré-cadastrar o usuário.');
+    } finally {
+      setIsSubmittingInvite(false);
+    }
+  };
+
+  const handleUpdateUser = async (id: string, updates: Partial<SystemUser>) => {
+    setActionError(null);
+    try {
+      await api.updateUser(id, updates);
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Não foi possível atualizar o usuário.');
+    }
+  };
+
+  const handleDeleteUser = async (user: SystemUser) => {
+    if (!window.confirm(`Excluir o acesso de ${user.name} (${user.email})?`)) return;
+    setActionError(null);
+    try {
+      await api.deleteUser(user.id);
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Não foi possível excluir o usuário.');
+    }
+  };
 
   const roleBadges: Record<SystemUser['role'], { label: string; style: string }> = {
     super_admin: { label: 'Super Admin', style: 'bg-purple-500/20 text-purple-300 border-purple-500/30' },
@@ -48,14 +100,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
           </p>
         </div>
 
-        <button
-          onClick={() => setInviteModalOpen(true)}
-          className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Convidar Membro</span>
-        </button>
+        {(currentUser.role === 'super_admin' || currentUser.role === 'admin') && (
+          <button
+            onClick={() => { setActionError(null); setInviteModalOpen(true); }}
+            className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Pré-cadastrar Acesso</span>
+          </button>
+        )}
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/50 text-rose-200 text-xs">
+          {actionError}
+        </div>
+      )}
 
       {inviteFeedback && (
         <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-emerald-950/50 border border-emerald-800/50 text-emerald-200 text-xs">
@@ -98,29 +158,45 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
                 </td>
 
                 <td className="py-3 px-4">
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${roleBadges[u.role].style}`}>
-                    {roleBadges[u.role].label}
-                  </span>
+                  <select
+                    aria-label={`Função de ${u.name}`}
+                    value={u.role}
+                    disabled={currentUser.role !== 'super_admin' || u.role === 'super_admin'}
+                    onChange={e => void handleUpdateUser(u.id, { role: e.target.value as SystemUser['role'] })}
+                    className={`max-w-[150px] px-2 py-1 rounded border text-[10px] font-bold uppercase bg-[#0F172A] border-[#334155] disabled:opacity-70 ${roleBadges[u.role].style}`}
+                  >
+                    <option value="agent">Atendente</option>
+                    <option value="supervisor">Supervisor</option>
+                    <option value="admin">Administrador</option>
+                  </select>
                 </td>
 
                 <td className="py-3 px-4">
-                  <span className="flex items-center space-x-1 text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span className="capitalize">Ativo</span>
-                  </span>
+                  <select
+                    aria-label={`Status de ${u.name}`}
+                    value={u.status}
+                    disabled={currentUser.role !== 'super_admin' || u.id === currentUser.id}
+                    onChange={e => void handleUpdateUser(u.id, { status: e.target.value as SystemUser['status'] })}
+                    className="max-w-[150px] bg-[#0F172A] border border-[#334155] rounded px-2 py-1 text-[10px] text-gray-200 disabled:opacity-70"
+                  >
+                    <option value="active">{u.invited ? 'Aguardando login' : 'Ativo'}</option>
+                    <option value="pending">Pendente</option>
+                    <option value="inactive">Inativo</option>
+                  </select>
                 </td>
 
                 <td className="py-3 px-4 text-right">
-                  <div className="flex items-center justify-end space-x-2">
-                    <button className="p-1 rounded text-gray-400 hover:text-white hover:bg-[#1E293B] transition">
-                      <Edit3 className="w-3.5 h-3.5" />
+                  {currentUser.role === 'super_admin' && u.id !== currentUser.id && u.role !== 'super_admin' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteUser(u)}
+                      className="p-1 rounded text-gray-400 hover:text-rose-400 hover:bg-[#1E293B] transition"
+                      title="Excluir acesso"
+                      aria-label={`Excluir acesso de ${u.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                    {u.role !== 'super_admin' && (
-                      <button className="p-1 rounded text-gray-400 hover:text-rose-400 hover:bg-[#1E293B] transition">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </td>
               </tr>
             ))}
@@ -153,7 +229,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-[#111827] border border-[#1E293B] rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 text-xs">
             <div className="flex items-center justify-between pb-3 border-b border-[#1E293B]">
-              <h3 className="text-sm font-bold text-white">Convidar Membro para a Equipe</h3>
+              <h3 className="text-sm font-bold text-white">Pré-cadastrar Acesso</h3>
               <button onClick={() => setInviteModalOpen(false)} className="text-gray-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
@@ -190,7 +266,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
               >
                 <option value="agent">Atendente</option>
                 <option value="supervisor">Supervisor</option>
-                <option value="admin">Administrador</option>
+                {currentUser.role === 'super_admin' && <option value="admin">Administrador</option>}
               </select>
             </div>
 
@@ -202,16 +278,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, currentUser }) => {
                 Cancelar
               </button>
               <button
-                onClick={() => {
-                  const target = inviteEmail.trim() || 'novo membro';
-                  setInviteFeedback(`Convite registrado para ${target}.`);
-                  setInviteName('');
-                  setInviteEmail('');
-                  setInviteModalOpen(false);
-                }}
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow"
+                type="button"
+                disabled={isSubmittingInvite}
+                onClick={() => void handleInvite()}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow disabled:opacity-50"
               >
-                Enviar Convite
+                {isSubmittingInvite ? 'Salvando...' : 'Pré-cadastrar Acesso'}
               </button>
             </div>
           </div>
