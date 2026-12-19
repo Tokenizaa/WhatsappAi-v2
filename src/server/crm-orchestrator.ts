@@ -343,7 +343,7 @@ export class CrmOrchestrator {
     fileName?: string;
     timestamp?: string;
   }): Promise<ChatMessage | null> {
-    const projects = await this.database.getProjects();
+    const projects = await this.database.getProjectsForWhatsAppInstance(params.instanceId);
     const activeContextProjectId = await this.database.findConversationProjectByTarget(params.instanceId, params.chatJid);
     const routing = resolveInboundProject({ message: params.content, projects, activeProjectId: activeContextProjectId });
     if (!routing.project) {

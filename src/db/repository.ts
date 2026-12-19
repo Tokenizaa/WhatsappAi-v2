@@ -28,6 +28,7 @@ import {
   waProviderMessages,
   webhookLogs,
   webhooks,
+  whatsappProjectChannels,
 } from './schema.ts';
 import { listSystemUsers } from './users.ts';
 import { generateApiKeyPair } from '../server/auth-helpers.ts';
@@ -384,6 +385,49 @@ export class PostgresRepository {
     return { id: row.id, name: row.name, description: row.description, status: row.status as Project['status'], createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
 
+
+  async getWhatsAppProjectChannels(instanceId: string): Promise<Array<{ projectId: string; enabled: boolean; isDefault: boolean; routingAliases: string[]; routingKeywords: string[]; routingPriority: number }>> {
+    try {
+      const rows = await db.select().from(whatsappProjectChannels).where(eq(whatsappProjectChannels.instanceId, instanceId)).orderBy(whatsappProjectChannels.routingPriority);
+      return rows.map((row) => ({ projectId: row.projectId, enabled: row.enabled, isDefault: row.isDefault, routingAliases: row.routingAliases || [], routingKeywords: row.routingKeywords || [], routingPriority: row.routingPriority }));
+    } catch (error) {
+      wrapDbError('getWhatsAppProjectChannels failed', error);
+    }
+  }
+
+  async getProjectsForWhatsAppInstance(instanceId: string): Promise<Array<Project & { routingAliases: string[]; routingKeywords: string[]; routingPriority: number }>> {
+    const [allProjects, channels] = await Promise.all([this.getProjects(), this.getWhatsAppProjectChannels(instanceId)]);
+    const byId = new Map(allProjects.map((project) => [project.id, project]));
+    return channels.filter((channel) => channel.enabled).flatMap((channel) => {
+      const project = byId.get(channel.projectId);
+      return project ? [{ ...project, routingAliases: channel.routingAliases, routingKeywords: channel.routingKeywords, routingPriority: channel.routingPriority }] : [];
+    });
+  }
+
+  async upsertWhatsAppProjectChannel(data: { instanceId: string; projectId: string; enabled?: boolean; isDefault?: boolean; routingAliases?: string[]; routingKeywords?: string[]; routingPriority?: number }): Promise<void> {
+    try {
+      await db.insert(whatsappProjectChannels).values({
+        id: 'wpc-' + crypto.randomBytes(10).toString('hex'),
+        instanceId: data.instanceId, projectId: data.projectId,
+        enabled: data.enabled ?? true, isDefault: data.isDefault ?? false,
+        routingAliases: data.routingAliases ?? [], routingKeywords: data.routingKeywords ?? [],
+        routingPriority: data.routingPriority ?? 100,
+      }).onConflictDoUpdate({
+        target: [whatsappProjectChannels.instanceId, whatsappProjectChannels.projectId],
+        set: { enabled: data.enabled ?? true, isDefault: data.isDefault ?? false, routingAliases: data.routingAliases ?? [], routingKeywords: data.routingKeywords ?? [], routingPriority: data.routingPriority ?? 100, updatedAt: new Date() },
+      });
+    } catch (error) {
+      wrapDbError('upsertWhatsAppProjectChannel failed', error);
+    }
+  }
+
+  async deleteWhatsAppProjectChannel(instanceId: string, projectId: string): Promise<void> {
+    try {
+      await db.delete(whatsappProjectChannels).where(and(eq(whatsappProjectChannels.instanceId, instanceId), eq(whatsappProjectChannels.projectId, projectId)));
+    } catch (error) {
+      wrapDbError('deleteWhatsAppProjectChannel failed', error);
+    }
+  }
   async ping(): Promise<void> {
     try {
       await db.execute(sql`SELECT 1`);

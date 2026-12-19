@@ -77,6 +77,41 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     };
   };
 
+  // --- Project bindings for the shared WhatsApp channel ---
+  router.get('/instances/:id/projects', requirePermission('instances', 'read'), async (req, res) => {
+    try {
+      if (!(await db.getInstance(req.params.id))) return res.status(404).json({ error: 'Instância não encontrada' });
+      res.json(await db.getWhatsAppProjectChannels(req.params.id));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao listar projetos do canal' });
+    }
+  });
+
+  router.put('/instances/:id/projects', requirePermission('instances', 'write'), async (req: AuthRequest, res) => {
+    try {
+      if (!(await db.getInstance(req.params.id))) return res.status(404).json({ error: 'Instância não encontrada' });
+      const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+      if (!projectId) return res.status(400).json({ error: 'projectId é obrigatório' });
+      const project = (await db.getProjects()).find((item) => item.id === projectId);
+      if (!project) return res.status(404).json({ error: 'Projeto não encontrado ou inativo' });
+      const aliases = Array.isArray(req.body?.routingAliases) ? req.body.routingAliases.filter((value: unknown) => typeof value === 'string').map((value: string) => value.trim()).filter(Boolean) : [];
+      const keywords = Array.isArray(req.body?.routingKeywords) ? req.body.routingKeywords.filter((value: unknown) => typeof value === 'string').map((value: string) => value.trim()).filter(Boolean) : [];
+      await db.upsertWhatsAppProjectChannel({ instanceId: req.params.id, projectId, enabled: req.body?.enabled !== false, isDefault: req.body?.isDefault === true, routingAliases: aliases, routingKeywords: keywords, routingPriority: Number.isFinite(Number(req.body?.routingPriority)) ? Number(req.body.routingPriority) : 100 });
+      res.json({ message: 'Vínculo do projeto atualizado', projects: await db.getWhatsAppProjectChannels(req.params.id) });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao configurar projeto no canal' });
+    }
+  });
+
+  router.delete('/instances/:id/projects/:projectId', requirePermission('instances', 'write'), async (req, res) => {
+    try {
+      if (!(await db.getInstance(req.params.id))) return res.status(404).json({ error: 'Instância não encontrada' });
+      await db.deleteWhatsAppProjectChannel(req.params.id, req.params.projectId);
+      res.json({ message: 'Projeto desvinculado do canal', projects: await db.getWhatsAppProjectChannels(req.params.id) });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao desvincular projeto' });
+    }
+  });
   router.get('/instances', async (req, res) => {
     try {
       const requestedProjectId = typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot';

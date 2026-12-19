@@ -41,3 +41,21 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_agent_assignments (
   FOREIGN KEY (conversation_id, project_id) REFERENCES public.conversations(id, project_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS whatsapp_agent_assignments_conversation_idx ON public.whatsapp_agent_assignments(project_id, conversation_id, status);
+-- Preserve the existing one-instance/one-project setup as an initial explicit binding.
+INSERT INTO public.whatsapp_project_channels
+  (id, instance_id, project_id, enabled, is_default, routing_aliases, routing_keywords, routing_priority)
+SELECT 'legacy-' || i.id || '-' || i.project_id, i.id, i.project_id, TRUE, TRUE, '[]'::jsonb, '[]'::jsonb, 100
+FROM public.instances i
+ON CONFLICT (instance_id, project_id) DO NOTHING;
+
+-- Agent assignments must point to an agent belonging to the same project.
+CREATE UNIQUE INDEX IF NOT EXISTS whatsbot_agents_project_id_id_uidx
+  ON public.whatsbot_agents(project_id, id);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'whatsapp_agent_assignments_project_agent_fkey') THEN
+    ALTER TABLE public.whatsapp_agent_assignments
+      ADD CONSTRAINT whatsapp_agent_assignments_project_agent_fkey
+      FOREIGN KEY (project_id, agent_id)
+      REFERENCES public.whatsbot_agents(project_id, id) ON DELETE CASCADE;
+  END IF;
+END $$;

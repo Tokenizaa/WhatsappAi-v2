@@ -3,7 +3,7 @@ import type { Project } from '../../types/index.ts';
 export interface ProjectRoutingResult {
   project: Project | null;
   reason: 'explicit_project' | 'existing_context' | 'single_project' | 'ambiguous' | 'unresolved';
-  candidates: Project[];
+  candidates: Array<Project & { routingAliases?: string[]; routingKeywords?: string[]; routingPriority?: number }>;
 }
 
 function normalize(value: string): string {
@@ -20,7 +20,12 @@ function containsPhrase(message: string, phrase: string): boolean {
 export function resolveInboundProject(params: { message: string; projects: Project[]; activeProjectId?: string | null }): ProjectRoutingResult {
   const projects = params.projects.filter((project) => project.status === 'active');
   const message = normalize(params.message);
-  const matches = projects.filter((project) => containsPhrase(message, project.name) || containsPhrase(message, project.id));
+  const matches = projects.filter((project) => {
+    const nameTokens = project.name.split(/\\s+/).filter((token) => token.length >= 4);
+    const aliases = 'routingAliases' in project && Array.isArray(project.routingAliases) ? project.routingAliases : [];
+    const keywords = 'routingKeywords' in project && Array.isArray(project.routingKeywords) ? project.routingKeywords : [];
+    return [project.name, project.id, ...nameTokens, ...aliases, ...keywords].some((candidate) => containsPhrase(message, candidate));
+  });
   if (matches.length === 1) return { project: matches[0], reason: 'explicit_project', candidates: matches };
   if (matches.length > 1) return { project: null, reason: 'ambiguous', candidates: matches };
   const active = projects.find((project) => project.id === params.activeProjectId);

@@ -34,6 +34,22 @@ export const projects = pgTable('projects', {
   statusCheck: check('projects_status_check', sql`${table.status} IN ('active', 'archived')`),
 }));
 
+export const whatsappProjectChannels = pgTable('whatsapp_project_channels', {
+  id: text('id').primaryKey(),
+  instanceId: text('instance_id').notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(true),
+  isDefault: boolean('is_default').notNull().default(false),
+  routingAliases: jsonb('routing_aliases').$type<string[]>().notNull().default([]),
+  routingKeywords: jsonb('routing_keywords').$type<string[]>().notNull().default([]),
+  routingPriority: integer('routing_priority').notNull().default(100),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  instanceProjectUnique: uniqueIndex('whatsapp_project_channels_instance_project_uidx').on(table.instanceId, table.projectId),
+  instanceEnabledIdx: index('whatsapp_project_channels_instance_enabled_idx').on(table.instanceId, table.enabled, table.routingPriority),
+  projectEnabledIdx: index('whatsapp_project_channels_project_enabled_idx').on(table.projectId, table.enabled),
+}));
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
