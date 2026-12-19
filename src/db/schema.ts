@@ -23,6 +23,15 @@ import type {
   PipelineStage,
 } from '../types/index.ts';
 
+export const projects = pgTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  status: text('status').notNull().default('active'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
@@ -37,6 +46,7 @@ export const users = pgTable('users', {
 });
 
 export const instances = pgTable('instances', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
@@ -63,6 +73,7 @@ export const instances = pgTable('instances', {
 });
 
 export const contacts = pgTable('contacts', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   phone: text('phone').notNull(),
@@ -82,6 +93,7 @@ export const contacts = pgTable('contacts', {
 });
 
 export const conversations = pgTable('conversations', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),
   contactId: text('contact_id').notNull(),
@@ -105,6 +117,7 @@ export const conversations = pgTable('conversations', {
 });
 
 export const messages = pgTable('messages', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   conversationId: text('conversation_id').notNull(),
   instanceId: text('instance_id').notNull(),
@@ -130,6 +143,7 @@ export const messages = pgTable('messages', {
 });
 
 export const pipelines = pgTable('pipelines', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   isDefault: boolean('is_default').notNull().default(false),
@@ -137,6 +151,7 @@ export const pipelines = pgTable('pipelines', {
 });
 
 export const leads = pgTable('leads', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   contactId: text('contact_id').notNull(),
@@ -161,6 +176,7 @@ export const leads = pgTable('leads', {
 });
 
 export const automations = pgTable('automations', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
@@ -174,12 +190,14 @@ export const automations = pgTable('automations', {
 });
 
 export const chatbotConfigs = pgTable('chatbot_configs', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   config: jsonb('config').$type<ChatbotConfig>().notNull(),
   updatedAt: text('updated_at').notNull(),
 });
 
 export const webhooks = pgTable('webhooks', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   url: text('url').notNull(),
   description: text('description').notNull().default(''),
@@ -193,6 +211,7 @@ export const webhooks = pgTable('webhooks', {
 });
 
 export const webhookLogs = pgTable('webhook_logs', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   webhookId: text('webhook_id').notNull(),
   url: text('url').notNull(),
@@ -226,6 +245,7 @@ export const systemLogs = pgTable('system_logs', {
 });
 
 export const products = pgTable('products', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   price: doublePrecision('price').notNull(),
@@ -239,6 +259,7 @@ export const products = pgTable('products', {
 });
 
 export const campaigns = pgTable('campaigns', {
+  projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   message: text('message').notNull(),
@@ -257,6 +278,7 @@ export const campaigns = pgTable('campaigns', {
 export const waProviderMessages = pgTable(
   'wa_provider_messages',
   {
+    projectId: text('project_id').notNull().default('whatsbot'),
     projectId: text('project_id').notNull().default('whatsbot'),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
@@ -279,6 +301,7 @@ export const waAuthStates = pgTable(
   'wa_auth_states',
   {
     projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot'),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     entryKey: text('entry_key').notNull(),
@@ -294,6 +317,7 @@ export const waAuthStates = pgTable(
 );
 
 export const waMediaFiles = pgTable('wa_media_files', {
+    projectId: text('project_id').notNull().default('whatsbot'),
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),
   messageId: text('message_id'),

@@ -109,12 +109,12 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.post('/instances', requirePermission('instances', 'write'), async (req: AuthRequest, res) => {
     try {
-      const { name, phone } = req.body;
+      const { name, phone, projectId } = req.body;
       if (!name || !String(name).trim()) {
         return res.status(400).json({ error: 'Nome da instância é obrigatório' });
       }
       const userId = req.auth?.dbUser?.id;
-      const inst = await db.createInstance({ name, provider: 'baileys', phone, userId });
+      const inst = await db.createInstance({ name, provider: 'baileys', phone, projectId: typeof projectId === 'string' ? projectId : 'whatsbot', userId });
       res.status(201).json((await mergeInstanceWithRuntime(inst.id)) || inst);
     } catch (err: any) {
       const message = err.message || 'Falha ao criar instância';

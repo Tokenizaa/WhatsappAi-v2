@@ -222,7 +222,7 @@ export default function App() {
         api.getContacts(currentProjectId),
         api.getPipelines(currentProjectId),
         api.getAutomations(currentProjectId),
-        api.getWebhooks(),
+        api.getWebhooks(currentProjectId)
         api.getAnalytics(),
         api.getLogs(),
         api.getUsers().catch(() => []),
@@ -644,6 +644,7 @@ export default function App() {
       {activeTab === 'contacts' && (
         <ContactsView
           contacts={contacts}
+          projectId={currentProjectId}
           onOpenChatWithPhone={openChatWithPhone}
           onRefresh={refreshAll}
         />

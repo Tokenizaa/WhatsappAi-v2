@@ -15,7 +15,8 @@ import {
   SystemUser,
   ProductItem,
   Campaign,
-  SystemSettings
+  SystemSettings,
+  Project
 } from '../types/index.ts';
 import { getFreshIdToken } from '../lib/firebase.ts';
 
@@ -124,8 +125,8 @@ export const api = {
   },
 
   // --- Instances (Baileys) ---
-  async getInstances(): Promise<WhatsAppInstance[]> {
-    return apiFetch('/api/instances');
+  async getInstances(projectId = 'whatsbot'): Promise<WhatsAppInstance[]> {
+    return apiFetch(`/api/instances?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async getInstanceStatus(id: string): Promise<WhatsAppInstance> {
@@ -134,6 +135,7 @@ export const api = {
 
   async createInstance(params: {
     name: string;
+    projectId?: string;
     projectId?: string;
     phone?: string;
   }): Promise<WhatsAppInstance> {
@@ -256,13 +258,13 @@ export const api = {
   },
 
   // --- Conversations ---
-  async getConversations(): Promise<Conversation[]> {
-    return apiFetch('/api/conversations');
+  async getConversations(projectId = 'whatsbot'): Promise<Conversation[]> {
+    return apiFetch(`/api/conversations?projectId=${encodeURIComponent(projectId)}`);
   },
 
   // --- Catalog ---
-  async getProducts(): Promise<ProductItem[]> {
-    return apiFetch('/api/catalog');
+  async getProducts(projectId = 'whatsbot'): Promise<ProductItem[]> {
+    return apiFetch(`/api/catalog?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createProduct(data: Partial<ProductItem>): Promise<ProductItem> {
@@ -284,8 +286,8 @@ export const api = {
   },
 
   // --- Campaigns (Baileys) ---
-  async getCampaigns(): Promise<Campaign[]> {
-    return apiFetch('/api/campaigns');
+  async getCampaigns(projectId = 'whatsbot'): Promise<Campaign[]> {
+    return apiFetch(`/api/campaigns?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createCampaign(data: Partial<Campaign>): Promise<Campaign> {
@@ -303,9 +305,14 @@ export const api = {
     return apiFetch(`/api/campaigns/${id}/cancel`, { method: 'POST' });
   },
 
+  async getProjects(): Promise<Project[]> { return apiFetch('/api/projects'); },
+  async createProject(data: { name: string; description?: string }): Promise<Project> {
+    return apiFetch('/api/projects', { method: 'POST', body: JSON.stringify(data) });
+  },
+
   // --- CRM Leads ---
-  async getLeads(): Promise<Lead[]> {
-    return apiFetch('/api/leads');
+  async getLeads(projectId = 'whatsbot'): Promise<Lead[]> {
+    return apiFetch(`/api/leads?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createLead(lead: Partial<Lead>): Promise<Lead> {
@@ -333,13 +340,13 @@ export const api = {
     return apiFetch(`/api/leads/${id}`, { method: 'DELETE' });
   },
 
-  async getPipelines(): Promise<Pipeline[]> {
-    return apiFetch('/api/pipelines');
+  async getPipelines(projectId = 'whatsbot'): Promise<Pipeline[]> {
+    return apiFetch(`/api/pipelines?projectId=${encodeURIComponent(projectId)}`);
   },
 
   // --- Contacts ---
-  async getContacts(): Promise<Contact[]> {
-    return apiFetch('/api/contacts');
+  async getContacts(projectId = 'whatsbot'): Promise<Contact[]> {
+    return apiFetch(`/api/contacts?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createContact(contact: Partial<Contact>): Promise<Contact> {
@@ -368,8 +375,8 @@ export const api = {
   },
 
   // --- Automations ---
-  async getAutomations(): Promise<AutomationRule[]> {
-    return apiFetch('/api/automations');
+  async getAutomations(projectId = 'whatsbot'): Promise<AutomationRule[]> {
+    return apiFetch(`/api/automations?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createAutomation(rule: Partial<AutomationRule>): Promise<AutomationRule> {

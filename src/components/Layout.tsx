@@ -51,6 +51,7 @@ interface LayoutProps {
   projects: Project[];
   currentProjectId: string;
   onProjectChange: (projectId: string) => void;
+  onCreateProject: (name: string) => void;
   instances: WhatsAppInstance[];
   conversations: Conversation[];
   users: SystemUser[];
@@ -83,6 +84,7 @@ export const Layout: React.FC<LayoutProps> = ({
   projects,
   currentProjectId,
   onProjectChange,
+  onCreateProject,
   instances,
   conversations,
   users,
@@ -97,6 +99,7 @@ export const Layout: React.FC<LayoutProps> = ({
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [newProjectName, setNewProjectName] = useState('');
 
   const unreadCount = useMemo(
     () => conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0),
@@ -215,6 +218,10 @@ export const Layout: React.FC<LayoutProps> = ({
         <select id="workspace-project" value={currentProjectId} onChange={(event) => onProjectChange(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500">
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
+        {canManageWorkspace && <form className="mt-2 flex gap-1.5" onSubmit={(event) => { event.preventDefault(); const name = newProjectName.trim(); if (!name) return; onCreateProject(name); setNewProjectName(''); }}>
+          <input aria-label="Nome do novo projeto" value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="Novo projeto" className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600" />
+          <button type="submit" disabled={!newProjectName.trim()} className="rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white disabled:opacity-40">Criar</button>
+        </form>}
       </div>
       <div className="flex flex-col min-h-0 flex-1">
         {/* Brand lockup — single clean line */}

@@ -24,12 +24,14 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface ContactsViewProps {
   contacts: Contact[];
+  projectId?: string;
   onOpenChatWithPhone: (phone: string) => void;
   onRefresh: () => void;
 }
 
 export const ContactsView: React.FC<ContactsViewProps> = ({
   contacts,
+  projectId = 'whatsbot',
   onOpenChatWithPhone,
   onRefresh
 }) => {
@@ -59,6 +61,7 @@ Marcos Pontes,5512987654321,Aero Tech,marcos@aerotech.com,Tech`);
     if (!name || !phone) return;
 
     await api.createContact({
+        projectId,
       name,
       phone,
       email,
