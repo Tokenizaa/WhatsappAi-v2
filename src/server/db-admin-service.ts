@@ -15,8 +15,10 @@ import {
   sha256Hex,
   validateMigrationLedger,
   validateReadOnlySql,
+  verifyBackupReferenceAgainstList,
   type ActualColumnRow,
   type AppliedMigrationRow,
+  type CloudSqlBackupRun,
   type DiagnosticIssue,
   type ExpectedColumnSpec,
   type LocalMigrationFile,
@@ -179,6 +181,88 @@ function createMigrationPoolFromEnv(): Pool | null {
   });
 }
 
+async function fetchCloudSqlLiveBackups(): Promise<{
+  apiStatus: 'unavailable' | 'external_iam_required' | 'connected';
+  apiMessage: string;
+  liveBackups: CloudSqlBackupRun[];
+}> {
+  const conn = buildConnectionSummary(process.env);
+  if (!process.env['K_SERVICE']) {
+    return {
+      apiStatus: 'external_iam_required',
+      apiMessage:
+        'A verificação automática via Cloud SQL Admin API requer execução no Cloud Run com metadados GCP e permissão IAM roles/cloudsql.viewer (cloudsql.backupRuns.list) na Service Account. Neste ambiente, backups manuais são gravados como declarados (não verificados automaticamente).',
+      liveBackups: [],
+    };
+  }
+
+  try {
+    const tokenRes = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.timeout(1500),
+      },
+    );
+    if (!tokenRes.ok) {
+      return {
+        apiStatus: 'unavailable',
+        apiMessage: `Servidor de metadados GCP respondeu HTTP ${tokenRes.status}; não foi possível consultar backups reais da Cloud SQL Admin API.`,
+        liveBackups: [],
+      };
+    }
+    const { access_token } = (await tokenRes.json()) as { access_token?: string };
+    if (!access_token) {
+      return {
+        apiStatus: 'unavailable',
+        apiMessage: 'Token de acesso GCP não retornado pelo servidor de metadados.',
+        liveBackups: [],
+      };
+    }
+    const url = `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(conn.gcpProject)}/instances/${encodeURIComponent(conn.cloudSqlInstance)}/backupRuns?maxResults=25`;
+    const apiRes = await fetch(url, {
+      headers: { Authorization: `Bearer ${access_token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (apiRes.ok) {
+      const data = (await apiRes.json()) as { items?: any[] };
+      const liveBackups: CloudSqlBackupRun[] = (data.items || []).map((item) => ({
+        id: String(item.id || ''),
+        status: String(item.status || ''),
+        type: String(item.type || ''),
+        instance: item.instance ? String(item.instance) : conn.cloudSqlInstance,
+        startTime: item.startTime || item.windowStartTime || null,
+        endTime: item.endTime || null,
+        description: item.description || '',
+        location: item.location || conn.gcpRegion,
+      }));
+      return {
+        apiStatus: 'connected',
+        apiMessage: `${liveBackups.length} backup(s) consultado(s) diretamente da Cloud SQL Admin API.`,
+        liveBackups,
+      };
+    }
+    if (apiRes.status === 403) {
+      return {
+        apiStatus: 'external_iam_required',
+        apiMessage: `Acesso negado (HTTP 403) à Cloud SQL Admin API para ${conn.gcpProject}/${conn.cloudSqlInstance}. Conceda roles/cloudsql.viewer (cloudsql.backupRuns.list) à Service Account do Cloud Run.`,
+        liveBackups: [],
+      };
+    }
+    return {
+      apiStatus: 'unavailable',
+      apiMessage: `Cloud SQL Admin API respondeu HTTP ${apiRes.status} (instância não acessível com o escopo atual).`,
+      liveBackups: [],
+    };
+  } catch (err) {
+    return {
+      apiStatus: 'unavailable',
+      apiMessage: `Falha ao contactar a Cloud SQL Admin API: ${sanitizeErrorMessage(err)}`,
+      liveBackups: [],
+    };
+  }
+}
+
 export async function getDbOverview() {
   const startedAt = Date.now();
   const conn = buildConnectionSummary(process.env);
@@ -233,6 +317,8 @@ export async function getDbOverview() {
 
     let lastAuditErrors = 0;
     let lastCheckedAt: string | null = null;
+    let auditTableExists = true;
+    let auditLoadError: string | null = null;
     try {
       const auditQ = await pool.query(`
         SELECT
@@ -241,8 +327,10 @@ export async function getDbOverview() {
       `, [PROJECT_ID]);
       lastCheckedAt = auditQ.rows[0]?.last_checked_at || null;
       lastAuditErrors = Number(auditQ.rows[0]?.recent_errors || 0);
-    } catch {
-      // Audit table may not exist yet before schema sync
+    } catch (auditErr: any) {
+      auditTableExists = auditErr?.code !== '42P01';
+      auditLoadError = sanitizeErrorMessage(auditErr);
+      console.warn('[DbAdmin] Failed to query db_admin_audit_logs in overview:', auditLoadError);
     }
 
     const row = meta.rows[0];
@@ -327,6 +415,8 @@ export async function getDbOverview() {
         migrationCredentialsConfigured: conn.migrationCredentialsConfigured,
       },
       lastCheckedAt,
+      auditTableExists,
+      auditLoadError,
       alerts,
     };
   } catch (err) {
@@ -729,16 +819,24 @@ export async function generateMigrationPlan(actor?: AuditActor) {
   const overview = await getMigrationsOverview();
   const pendingItems = overview.items.filter((i) => i.status === 'pending');
 
-  const backupsQ = await pool
-    .query(
-      `SELECT id, backup_ref, backup_type, status, backup_timestamp, related_migration
+  let recordedBackups: any[] = [];
+  let recordsLoadError: string | null = null;
+  try {
+    const backupsQ = await pool.query(
+      `SELECT id, backup_ref, backup_type, status, verification_source, verified_at, cloudsql_backup_status, backup_timestamp, related_migration
        FROM public.db_backup_records
        WHERE project_id = $1
        ORDER BY backup_timestamp DESC
-       LIMIT 5`,
+       LIMIT 10`,
       [PROJECT_ID],
-    )
-    .catch(() => ({ rows: [] as any[] }));
+    );
+    recordedBackups = backupsQ.rows;
+  } catch (err) {
+    recordsLoadError = sanitizeErrorMessage(err);
+    console.warn('[DbAdmin] Failed to read db_backup_records in migration plan:', recordsLoadError);
+  }
+
+  const cloudSqlBackups = await fetchCloudSqlLiveBackups();
 
   const plan = {
     generatedAt: new Date().toISOString(),
@@ -748,7 +846,11 @@ export async function generateMigrationPlan(actor?: AuditActor) {
     pendingCount: pendingItems.length,
     hasDestructive: pendingItems.some((i) => i.impact.isDestructive),
     hasNonTransactional: pendingItems.some((i) => !i.impact.isTransactional),
-    recentConfirmedBackups: backupsQ.rows,
+    cloudSqlApiStatus: cloudSqlBackups.apiStatus,
+    cloudSqlApiMessage: cloudSqlBackups.apiMessage,
+    hasRealBackupVerificationAvailable: cloudSqlBackups.apiStatus === 'connected',
+    recordsLoadError,
+    recentConfirmedBackups: recordedBackups,
     steps: pendingItems.map((item, idx) => ({
       order: idx + 1,
       name: item.name,
@@ -874,11 +976,67 @@ export async function applyPendingMigrations(params: {
     const hasDestructive = ledger.pending.some((m) => m.impact.isDestructive);
     if (hasDestructive && !params.confirmDestructive) {
       const err = new Error(
-        'Há migrações destrutivas/irreversíveis pendentes. Exige confirmação explícita de risco destrutivo e backup verificado.',
+        'Há migrações destrutivas/irreversíveis pendentes. Exige confirmação explícita de risco destrutivo e backup verificado na API do Cloud SQL.',
       ) as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
     }
+
+    const conn = buildConnectionSummary(process.env);
+    const cloudSqlBackups = await fetchCloudSqlLiveBackups();
+    const verification = verifyBackupReferenceAgainstList({
+      backupRef: params.backupRef.trim(),
+      expectedInstance: conn.cloudSqlInstance,
+      apiAvailable: cloudSqlBackups.apiStatus === 'connected',
+      liveBackups: cloudSqlBackups.liveBackups,
+    });
+
+    if (hasDestructive && !verification.verified) {
+      await recordDbAudit({
+        action: 'migrations.apply',
+        actor: params.actor,
+        status: 'blocked',
+        durationMs: Date.now() - startedAt,
+        executionId,
+        target: MIGRATIONS_TABLE,
+        summary: `Migração destrutiva bloqueada sem verificação real de backup: ${verification.message}`,
+        details: {
+          backupRef: params.backupRef.trim(),
+          verificationCode: verification.code,
+          cloudSqlApiStatus: cloudSqlBackups.apiStatus,
+        },
+      });
+      const err = new Error(
+        `Migrações destrutivas exigem backup verificado diretamente na Cloud SQL Admin API. ${verification.message}`,
+      ) as Error & { statusCode?: number; code?: string };
+      err.statusCode = 412;
+      err.code = 'REAL_BACKUP_VERIFICATION_REQUIRED';
+      throw err;
+    }
+
+    if (cloudSqlBackups.apiStatus === 'connected' && !verification.verified) {
+      await recordDbAudit({
+        action: 'migrations.apply',
+        actor: params.actor,
+        status: 'blocked',
+        durationMs: Date.now() - startedAt,
+        executionId,
+        target: MIGRATIONS_TABLE,
+        summary: `Aplicação bloqueada pela validação de backup na API Cloud SQL: ${verification.message}`,
+        details: {
+          backupRef: params.backupRef.trim(),
+          verificationCode: verification.code,
+        },
+      });
+      const err = new Error(verification.message) as Error & { statusCode?: number; code?: string };
+      err.statusCode = 400;
+      err.code = verification.code;
+      throw err;
+    }
+
+    const backupVerificationMode = verification.verified
+      ? 'cloudsql_api_verified'
+      : 'operator_declared_api_unavailable';
 
     for (const migration of ledger.pending) {
       const mStart = Date.now();
@@ -914,13 +1072,17 @@ export async function applyPendingMigrations(params: {
     await recordDbAudit({
       action: 'migrations.apply',
       actor: params.actor,
-      status: 'success',
+      status: verification.verified ? 'success' : 'warning',
       durationMs,
       executionId,
       target: appliedNow.map((a) => a.name).join(', '),
-      summary: `${appliedNow.length} migração(ões) aplicada(s) com backup confirmado (${params.backupRef}).`,
+      summary: verification.verified
+        ? `${appliedNow.length} migração(ões) aplicada(s) com backup verificado na API Cloud SQL (${params.backupRef.trim()}).`
+        : `${appliedNow.length} migração(ões) não destrutiva(s) aplicada(s) com backup declarado pelo operador (${params.backupRef.trim()}); API Cloud SQL indisponível.`,
       details: {
-        backupRef: params.backupRef,
+        backupRef: params.backupRef.trim(),
+        backupVerificationMode,
+        verificationCode: verification.code,
         applied: appliedNow,
       },
     });
@@ -929,6 +1091,8 @@ export async function applyPendingMigrations(params: {
     return {
       executionId,
       status: 'applied',
+      backupVerificationMode,
+      backupVerification: verification,
       applied: appliedNow,
       postVerification,
     };
@@ -1259,7 +1423,9 @@ export async function executeReadOnlyQuery(params: {
   const client = await pool.connect();
   try {
     await client.query('BEGIN READ ONLY');
+    await client.query('SET LOCAL default_transaction_read_only = on');
     await client.query("SET LOCAL statement_timeout = '5000ms'");
+    await client.query("SET LOCAL lock_timeout = '2000ms'");
     const result = await client.query(validation.sanitizedSql);
     await client.query('ROLLBACK');
 
@@ -1280,6 +1446,7 @@ export async function executeReadOnlyQuery(params: {
         rowCount: rows.length,
         limitApplied: validation.limitApplied || null,
         queryPreview: validation.sanitizedSql.slice(0, 200),
+        securityBoundary: 'pg_read_only_tx_and_restricted_role',
       },
     });
 
@@ -1291,6 +1458,7 @@ export async function executeReadOnlyQuery(params: {
       limitApplied: validation.limitApplied || null,
       durationMs,
       statementType: validation.statementType,
+      securityBoundary: 'pg_read_only_tx_and_restricted_role',
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -1347,81 +1515,39 @@ export async function exportQueryAsCsv(params: {
 
 export async function getBackupsOverview() {
   const conn = buildConnectionSummary(process.env);
-  const recordsQ = await pool
-    .query(
-      `SELECT id, backup_ref, backup_type, status, instance_name, related_migration, recovery_strategy, notes, recorded_by, backup_timestamp, created_at
+  let recordedBackups: any[] = [];
+  let recordsLoadError: string | null = null;
+  try {
+    const recordsQ = await pool.query(
+      `SELECT id, backup_ref, backup_type, status, verification_source, verified_at, cloudsql_backup_status, instance_name, related_migration, recovery_strategy, notes, recorded_by, backup_timestamp, created_at
        FROM public.db_backup_records
        WHERE project_id = $1
        ORDER BY backup_timestamp DESC
        LIMIT 50`,
       [PROJECT_ID],
-    )
-    .catch(() => ({ rows: [] as any[] }));
-
-  // Check honestly if Cloud SQL Admin API backup listing is reachable via metadata server token
-  let cloudSqlApiStatus: 'unavailable' | 'external_iam_required' | 'connected' = 'external_iam_required';
-  let cloudSqlApiMessage =
-    'A listagem direta via Cloud SQL Admin API requer a permissão IAM roles/cloudsql.viewer (cloudsql.backupRuns.list) na Service Account do Cloud Run. Enquanto isso não for concedido, confirme backups no console do Google Cloud e registre a referência abaixo.';
-  let liveBackups: any[] = [];
-
-  if (process.env['K_SERVICE']) {
-    try {
-      const tokenRes = await fetch(
-        'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-        {
-          headers: { 'Metadata-Flavor': 'Google' },
-          signal: AbortSignal.timeout(1500),
-        },
-      );
-      if (tokenRes.ok) {
-        const { access_token } = (await tokenRes.json()) as { access_token?: string };
-        if (access_token) {
-          const url = `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(conn.gcpProject)}/instances/${encodeURIComponent(conn.cloudSqlInstance)}/backupRuns?maxResults=10`;
-          const apiRes = await fetch(url, {
-            headers: { Authorization: `Bearer ${access_token}` },
-            signal: AbortSignal.timeout(3000),
-          });
-          if (apiRes.ok) {
-            const data = (await apiRes.json()) as { items?: any[] };
-            liveBackups = (data.items || []).map((item) => ({
-              id: String(item.id || ''),
-              status: String(item.status || ''),
-              type: String(item.type || ''),
-              startTime: item.startTime || item.windowStartTime || null,
-              endTime: item.endTime || null,
-              description: item.description || '',
-              location: item.location || conn.gcpRegion,
-            }));
-            cloudSqlApiStatus = 'connected';
-            cloudSqlApiMessage = `${liveBackups.length} backup(s) consultado(s) diretamente da API do Cloud SQL.`;
-          } else if (apiRes.status === 403) {
-            cloudSqlApiStatus = 'external_iam_required';
-            cloudSqlApiMessage = `Acesso negado (HTTP 403) à Cloud SQL Admin API para ${conn.gcpProject}/${conn.cloudSqlInstance}. Conceda roles/cloudsql.viewer (cloudsql.backupRuns.list) se desejar consulta automática.`;
-          } else {
-            cloudSqlApiStatus = 'unavailable';
-            cloudSqlApiMessage = `Cloud SQL Admin API respondeu HTTP ${apiRes.status} (instância não acessível com o escopo atual).`;
-          }
-        }
-      }
-    } catch {
-      // Metadata server unreachable outside GCE/Cloud Run or blocked
-      cloudSqlApiStatus = 'external_iam_required';
-    }
+    );
+    recordedBackups = recordsQ.rows;
+  } catch (err) {
+    recordsLoadError = sanitizeErrorMessage(err);
+    console.warn('[DbAdmin] Failed to read db_backup_records:', recordsLoadError);
   }
+
+  const cloudSqlBackups = await fetchCloudSqlLiveBackups();
 
   return {
     gcpProject: conn.gcpProject,
     gcpRegion: conn.gcpRegion,
     instanceName: conn.cloudSqlInstance,
-    cloudSqlApiStatus,
-    cloudSqlApiMessage,
-    liveBackups,
-    recordedBackups: recordsQ.rows,
+    cloudSqlApiStatus: cloudSqlBackups.apiStatus,
+    cloudSqlApiMessage: cloudSqlBackups.apiMessage,
+    liveBackups: cloudSqlBackups.liveBackups,
+    recordedBackups,
+    recordsLoadError,
     consoleUrl: `https://console.cloud.google.com/sql/instances/${encodeURIComponent(conn.cloudSqlInstance)}/backups?project=${encodeURIComponent(conn.gcpProject)}`,
     recoveryNotes: [
       'A aplicação nunca executa restauração automática de banco.',
       'Alterações DDL aditivas dentro de transação usam ROLLBACK automático em caso de erro.',
-      'Alterações DDL destrutivas (DROP TABLE, DROP COLUMN, ALTER TYPE) exigem backup confirmado do Cloud SQL e plano de recuperação via PITR/clone.',
+      'Alterações DDL destrutivas (DROP TABLE, DROP COLUMN, ALTER TYPE) exigem backup verificado diretamente na Cloud SQL Admin API (roles/cloudsql.viewer).',
     ],
   };
 }
@@ -1436,7 +1562,8 @@ export async function recordBackupConfirmation(params: {
   actor: AuditActor;
 }) {
   const conn = buildConnectionSummary(process.env);
-  if (!params.backupRef?.trim()) {
+  const cleanRef = params.backupRef?.trim() || '';
+  if (!cleanRef) {
     const err = new Error('Informe a referência/ID do backup do Cloud SQL.') as Error & {
       statusCode?: number;
     };
@@ -1454,17 +1581,55 @@ export async function recordBackupConfirmation(params: {
     throw err;
   }
 
+  const cloudSqlBackups = await fetchCloudSqlLiveBackups();
+  const verification = verifyBackupReferenceAgainstList({
+    backupRef: cleanRef,
+    expectedInstance: conn.cloudSqlInstance,
+    apiAvailable: cloudSqlBackups.apiStatus === 'connected',
+    liveBackups: cloudSqlBackups.liveBackups,
+  });
+
+  if (cloudSqlBackups.apiStatus === 'connected' && !verification.verified) {
+    await recordDbAudit({
+      action: 'backup.rejected',
+      actor: params.actor,
+      status: 'blocked',
+      durationMs: 0,
+      target: cleanRef,
+      summary: `Registro de backup rejeitado pela Cloud SQL Admin API: ${verification.message}`,
+      details: {
+        verificationCode: verification.code,
+        instanceName: conn.cloudSqlInstance,
+      },
+    });
+    const err = new Error(verification.message) as Error & { statusCode?: number; code?: string };
+    err.statusCode = 400;
+    err.code = verification.code;
+    throw err;
+  }
+
+  const statusValue = verification.verified ? 'api_verified' : 'declared_unverified';
+  const verificationSource = verification.verified ? 'cloudsql_api' : 'operator_declared';
+  const verifiedAt = verification.verified ? new Date().toISOString() : null;
+  const cloudSqlBackupStatus = verification.verified
+    ? verification.matchedBackup?.status || 'SUCCESSFUL'
+    : null;
+
   const id = `bkp-${crypto.randomUUID()}`;
   const q = await pool.query(
     `INSERT INTO public.db_backup_records
-      (id, project_id, backup_ref, backup_type, status, instance_name, related_migration, recovery_strategy, notes, recorded_by, backup_timestamp)
-     VALUES ($1, $2, $3, $4, 'confirmed', $5, $6, $7, $8, $9, $10)
+      (id, project_id, backup_ref, backup_type, status, verification_source, verified_at, cloudsql_backup_status, instance_name, related_migration, recovery_strategy, notes, recorded_by, backup_timestamp)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      RETURNING *`,
     [
       id,
       PROJECT_ID,
-      params.backupRef.trim().slice(0, 200),
+      cleanRef.slice(0, 200),
       backupType,
+      statusValue,
+      verificationSource,
+      verifiedAt,
+      cloudSqlBackupStatus,
       conn.cloudSqlInstance,
       params.relatedMigration ? params.relatedMigration.slice(0, 200) : null,
       (params.recoveryStrategy || '').slice(0, 1000),
@@ -1477,13 +1642,23 @@ export async function recordBackupConfirmation(params: {
   await recordDbAudit({
     action: 'backup.recorded',
     actor: params.actor,
-    status: 'success',
+    status: verification.verified ? 'success' : 'warning',
     durationMs: 0,
-    target: params.backupRef.trim(),
-    summary: `Backup ${backupType} confirmado registrado para ${conn.cloudSqlInstance}${params.relatedMigration ? ` (migração: ${params.relatedMigration})` : ''}.`,
+    target: cleanRef,
+    summary: verification.verified
+      ? `Backup ${backupType} verificado na API Cloud SQL para ${conn.cloudSqlInstance}${params.relatedMigration ? ` (migração: ${params.relatedMigration})` : ''}.`
+      : `Backup ${backupType} registrado como DECLARADO (NÃO verificado na API) para ${conn.cloudSqlInstance}${params.relatedMigration ? ` (migração: ${params.relatedMigration})` : ''}.`,
+    details: {
+      verificationSource,
+      verificationCode: verification.code,
+      status: statusValue,
+    },
   });
 
-  return q.rows[0];
+  return {
+    record: q.rows[0],
+    verification,
+  };
 }
 
 export async function getMonitoringMetrics() {

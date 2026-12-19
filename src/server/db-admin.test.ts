@@ -9,6 +9,7 @@ import {
   sha256Hex,
   validateMigrationLedger,
   validateReadOnlySql,
+  verifyBackupReferenceAgainstList,
   type LocalMigrationFile,
 } from './db-admin-core.ts';
 import { roleHasPermission } from './auth-helpers.ts';
@@ -216,3 +217,90 @@ test('RBAC & alerts: enforces database permissions for admin/super_admin only an
   assert.ok(okAlerts.some((a) => a.code === 'LEAST_PRIVILEGE_ACTIVE'));
   assert.ok(okAlerts.some((a) => a.code === 'RECENT_DB_ERRORS'));
 });
+
+test('verifyBackupReferenceAgainstList: validates existence, instance, status, age, and API availability honestly', () => {
+  const nowMs = Date.parse('2026-12-19T12:00:00Z');
+  const recentSuccess = {
+    id: '1734567890000',
+    status: 'SUCCESSFUL',
+    type: 'ON_DEMAND',
+    instance: 'ai-studio-5386a404',
+    startTime: '2026-12-19T10:00:00Z',
+    endTime: '2026-12-19T10:02:00Z',
+  };
+
+  // API unavailable -> never claim verified
+  const unavailable = verifyBackupReferenceAgainstList({
+    backupRef: '1734567890000',
+    expectedInstance: 'ai-studio-5386a404',
+    apiAvailable: false,
+    liveBackups: [],
+    nowMs,
+  });
+  assert.equal(unavailable.verified, false);
+  assert.equal(unavailable.code, 'BACKUP_API_UNAVAILABLE');
+  assert.equal(unavailable.status, 'declared_unverified');
+  assert.equal(unavailable.verificationSource, 'operator_declared');
+
+  // Matching recent successful backup on expected instance
+  const verified = verifyBackupReferenceAgainstList({
+    backupRef: '1734567890000',
+    expectedInstance: 'ai-studio-5386a404',
+    apiAvailable: true,
+    liveBackups: [recentSuccess],
+    nowMs,
+  });
+  assert.equal(verified.verified, true);
+  assert.equal(verified.code, 'API_VERIFIED');
+  assert.equal(verified.status, 'api_verified');
+  assert.equal(verified.verificationSource, 'cloudsql_api');
+
+  // Not found
+  const notFound = verifyBackupReferenceAgainstList({
+    backupRef: '999999',
+    expectedInstance: 'ai-studio-5386a404',
+    apiAvailable: true,
+    liveBackups: [recentSuccess],
+    nowMs,
+  });
+  assert.equal(notFound.verified, false);
+  assert.equal(notFound.code, 'BACKUP_NOT_FOUND');
+  assert.equal(notFound.status, 'api_not_found');
+
+  // Wrong instance
+  const wrongInstance = verifyBackupReferenceAgainstList({
+    backupRef: '1734567890000',
+    expectedInstance: 'other-instance',
+    apiAvailable: true,
+    liveBackups: [recentSuccess],
+    nowMs,
+  });
+  assert.equal(wrongInstance.verified, false);
+  assert.equal(wrongInstance.code, 'BACKUP_WRONG_INSTANCE');
+  assert.equal(wrongInstance.status, 'api_failed');
+
+  // Not successful
+  const failedStatus = verifyBackupReferenceAgainstList({
+    backupRef: '1734567890000',
+    expectedInstance: 'ai-studio-5386a404',
+    apiAvailable: true,
+    liveBackups: [{ ...recentSuccess, status: 'FAILED' }],
+    nowMs,
+  });
+  assert.equal(failedStatus.verified, false);
+  assert.equal(failedStatus.code, 'BACKUP_NOT_SUCCESSFUL');
+  assert.equal(failedStatus.status, 'api_failed');
+
+  // Stale (> 7 days)
+  const stale = verifyBackupReferenceAgainstList({
+    backupRef: '1734567890000',
+    expectedInstance: 'ai-studio-5386a404',
+    apiAvailable: true,
+    liveBackups: [{ ...recentSuccess, startTime: '2026-12-01T10:00:00Z', endTime: '2026-12-01T10:02:00Z' }],
+    nowMs,
+  });
+  assert.equal(stale.verified, false);
+  assert.equal(stale.code, 'BACKUP_STALE');
+  assert.equal(stale.status, 'api_failed');
+});
+

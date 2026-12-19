@@ -379,6 +379,20 @@ export const whatsbotAgentTasks = pgTable(
     parentTaskId: text('parent_task_id').references((): AnyPgColumn => whatsbotAgentTasks.id, {
       onDelete: 'set null',
     }),
+    missionId: text('mission_id'),
+    delegationDepth: integer('delegation_depth').notNull().default(0),
+    progressPct: integer('progress_pct').notNull().default(0),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(3),
+    nextRetryAt: timestamp('next_retry_at', { withTimezone: true }),
+    escalatedToAgentId: text('escalated_to_agent_id').references(() => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    escalationLevel: text('escalation_level').notNull().default('none'),
+    reviewNote: text('review_note').notNull().default(''),
+    reworkCount: integer('rework_count').notNull().default(0),
+    deadlineAt: timestamp('deadline_at', { withTimezone: true }),
+    wakeRequestedAt: timestamp('wake_requested_at', { withTimezone: true }),
     goal: text('goal').notNull().default(''),
     result: text('result').notNull().default(''),
     blockedReason: text('blocked_reason').notNull().default(''),
@@ -393,6 +407,13 @@ export const whatsbotAgentTasks = pgTable(
   },
   (table) => [
     index('whatsbot_agent_tasks_project_idx').on(table.projectId, table.status, table.priority),
+    index('whatsbot_agent_tasks_mission_idx').on(table.projectId, table.missionId, table.parentTaskId),
+    index('whatsbot_agent_tasks_wake_idx').on(
+      table.projectId,
+      table.status,
+      table.wakeRequestedAt,
+      table.nextRetryAt,
+    ),
   ],
 );
 
@@ -409,6 +430,15 @@ export const whatsbotAgentRuns = pgTable(
       .references(() => whatsbotAgents.id, { onDelete: 'restrict' }),
     status: text('status').notNull(),
     model: text('model').notNull(),
+    triggerType: text('trigger_type').notNull().default('manual'),
+    toolCallsCount: integer('tool_calls_count').notNull().default(0),
+    toolLog: jsonb('tool_log').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    estimatedCostUsd: numeric('estimated_cost_usd', { precision: 10, scale: 6 })
+      .notNull()
+      .default('0'),
+    durationMs: integer('duration_ms').notNull().default(0),
+    timeoutAt: timestamp('timeout_at', { withTimezone: true }),
+    attemptNumber: integer('attempt_number').notNull().default(1),
     output: text('output').notNull().default(''),
     error: text('error').notNull().default(''),
     inputTokens: integer('input_tokens').notNull().default(0),
@@ -419,6 +449,7 @@ export const whatsbotAgentRuns = pgTable(
   },
   (table) => [
     index('whatsbot_agent_runs_project_idx').on(table.projectId, table.startedAt.desc()),
+    index('whatsbot_agent_runs_timeout_idx').on(table.projectId, table.status, table.timeoutAt),
     uniqueIndex('whatsbot_agent_one_running_task_idx')
       .on(table.taskId)
       .where(sql`${table.status} = 'running'`),
@@ -478,6 +509,210 @@ export const whatsbotAgentActivity = pgTable(
   ],
 );
 
+export const whatsbotAgentDocuments = pgTable(
+  'whatsbot_agent_documents',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
+    docType: text('doc_type').notNull(),
+    content: text('content').notNull().default(''),
+    version: integer('version').notNull().default(1),
+    updatedBy: text('updated_by').notNull().default('system'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('whatsbot_agent_documents_unique_idx').on(
+      table.projectId,
+      table.agentId,
+      table.docType,
+    ),
+    index('whatsbot_agent_documents_agent_idx').on(table.projectId, table.agentId),
+    check(
+      'whatsbot_agent_documents_type_check',
+      sql`${table.docType} IN ('AGENTS.md', 'SOUL.md', 'HEARTBEAT.md', 'TOOLS.md')`,
+    ),
+    check('whatsbot_agent_documents_version_check', sql`${table.version} >= 1`),
+  ],
+);
+
+export const whatsbotAgentSkills = pgTable(
+  'whatsbot_agent_skills',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    instructions: text('instructions').notNull(),
+    requirements: text('requirements').notNull().default(''),
+    requiredTools: jsonb('required_tools').$type<string[]>().notNull().default([]),
+    examples: text('examples').notNull().default(''),
+    restrictions: text('restrictions').notNull().default(''),
+    qualityCriteria: text('quality_criteria').notNull().default(''),
+    category: text('category').notNull().default('general'),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('whatsbot_agent_skills_slug_unique_idx').on(table.projectId, table.slug),
+    index('whatsbot_agent_skills_project_idx').on(table.projectId, table.active, table.category),
+  ],
+);
+
+export const whatsbotAgentSkillBindings = pgTable(
+  'whatsbot_agent_skill_bindings',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => whatsbotAgentSkills.id, { onDelete: 'cascade' }),
+    autoSuggest: boolean('auto_suggest').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('whatsbot_agent_skill_bindings_unique_idx').on(
+      table.projectId,
+      table.agentId,
+      table.skillId,
+    ),
+    index('whatsbot_agent_skill_bindings_agent_idx').on(table.projectId, table.agentId),
+  ],
+);
+
+export const whatsbotAgentMemory = pgTable(
+  'whatsbot_agent_memory',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').references(() => whatsbotAgentTasks.id, { onDelete: 'set null' }),
+    memoryType: text('memory_type').notNull(),
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    importance: integer('importance').notNull().default(3),
+    createdBy: text('created_by').notNull().default('agent'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agent_memory_agent_idx').on(
+      table.projectId,
+      table.agentId,
+      table.importance.desc(),
+      table.updatedAt.desc(),
+    ),
+    check(
+      'whatsbot_agent_memory_type_check',
+      sql`${table.memoryType} IN ('learning', 'decision', 'preference', 'reference', 'procedure', 'context')`,
+    ),
+    check('whatsbot_agent_memory_importance_check', sql`${table.importance} BETWEEN 1 AND 5`),
+  ],
+);
+
+export const whatsbotAgentTaskDependencies = pgTable(
+  'whatsbot_agent_task_dependencies',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    dependsOnTaskId: text('depends_on_task_id')
+      .notNull()
+      .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('whatsbot_agent_task_deps_unique_idx').on(table.taskId, table.dependsOnTaskId),
+    index('whatsbot_agent_task_deps_task_idx').on(table.projectId, table.taskId),
+    index('whatsbot_agent_task_deps_prereq_idx').on(table.projectId, table.dependsOnTaskId),
+    check('whatsbot_agent_task_deps_no_self_check', sql`${table.taskId} <> ${table.dependsOnTaskId}`),
+  ],
+);
+
+export const whatsbotAgentTaskComments = pgTable(
+  'whatsbot_agent_task_comments',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    authorType: text('author_type').notNull(),
+    authorAgentId: text('author_agent_id').references(() => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    authorLabel: text('author_label').notNull(),
+    commentType: text('comment_type').notNull(),
+    body: text('body').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agent_task_comments_task_idx').on(
+      table.projectId,
+      table.taskId,
+      table.createdAt.asc(),
+    ),
+    check(
+      'whatsbot_agent_task_comments_author_type_check',
+      sql`${table.authorType} IN ('agent', 'founder', 'system')`,
+    ),
+    check(
+      'whatsbot_agent_task_comments_type_check',
+      sql`${table.commentType} IN ('comment', 'decision', 'progress', 'blocker', 'escalation', 'review', 'consolidation')`,
+    ),
+  ],
+);
+
+export const whatsbotAgentDeliverables = pgTable(
+  'whatsbot_agent_deliverables',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').references(() => whatsbotAgents.id, { onDelete: 'set null' }),
+    runId: text('run_id').references(() => whatsbotAgentRuns.id, { onDelete: 'set null' }),
+    version: integer('version').notNull().default(1),
+    title: text('title').notNull(),
+    artifactType: text('artifact_type').notNull(),
+    content: text('content').notNull(),
+    evidence: text('evidence').notNull().default(''),
+    status: text('status').notNull().default('submitted'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agent_deliverables_task_idx').on(
+      table.projectId,
+      table.taskId,
+      table.version.desc(),
+    ),
+    check('whatsbot_agent_deliverables_version_check', sql`${table.version} >= 1`),
+    check(
+      'whatsbot_agent_deliverables_artifact_type_check',
+      sql`${table.artifactType} IN ('report', 'plan', 'spec', 'code_patch', 'checklist', 'analysis', 'consolidation', 'other')`,
+    ),
+    check(
+      'whatsbot_agent_deliverables_status_check',
+      sql`${table.status} IN ('submitted', 'approved', 'changes_requested', 'superseded')`,
+    ),
+  ],
+);
+
 export const whatsbotSchemaMigrations = pgTable(
   'whatsbot_schema_migrations',
   {
@@ -527,7 +762,10 @@ export const dbBackupRecords = pgTable(
     projectId: text('project_id').notNull().default('whatsbot'),
     backupRef: text('backup_ref').notNull(),
     backupType: text('backup_type').notNull().default('manual'),
-    status: text('status').notNull().default('confirmed'),
+    status: text('status').notNull().default('declared_unverified'),
+    verificationSource: text('verification_source').notNull().default('operator_declared'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    cloudsqlBackupStatus: text('cloudsql_backup_status'),
     instanceName: text('instance_name').notNull(),
     relatedMigration: text('related_migration'),
     recoveryStrategy: text('recovery_strategy').notNull().default(''),
@@ -541,6 +779,14 @@ export const dbBackupRecords = pgTable(
     check(
       'db_backup_records_type_check',
       sql`${table.backupType} IN ('automated', 'manual', 'pitr')`,
+    ),
+    check(
+      'db_backup_records_status_check',
+      sql`${table.status} IN ('declared_unverified', 'api_verified', 'api_not_found', 'api_failed', 'confirmed')`,
+    ),
+    check(
+      'db_backup_records_verification_source_check',
+      sql`${table.verificationSource} IN ('operator_declared', 'cloudsql_api')`,
     ),
   ],
 );

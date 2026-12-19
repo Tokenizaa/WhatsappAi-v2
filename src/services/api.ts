@@ -407,16 +407,61 @@ export const api = {
   },
 
   async getAgents(): Promise<any[]> { return apiFetch('/api/agents'); },
-  async createAgent(data:any): Promise<any> { return apiFetch('/api/agents',{method:'POST',body:JSON.stringify(data)}); },
-  async updateAgent(id:string,data:any): Promise<any> { return apiFetch(`/api/agents/${id}`,{method:'PUT',body:JSON.stringify(data)}); },
+  async getAgentDetail(id: string): Promise<any> { return apiFetch(`/api/agents/${id}/detail`); },
+  async createAgent(data: any): Promise<any> { return apiFetch('/api/agents', { method: 'POST', body: JSON.stringify(data) }); },
+  async updateAgent(id: string, data: any): Promise<any> { return apiFetch(`/api/agents/${id}`, { method: 'PUT', body: JSON.stringify(data) }); },
+  async updateAgentDocument(id: string, docType: string, content: string): Promise<any> {
+    return apiFetch(`/api/agents/${id}/documents/${encodeURIComponent(docType)}`, { method: 'PUT', body: JSON.stringify({ content }) });
+  },
+  async getAgentMemory(id: string, q?: string): Promise<any[]> {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+    return apiFetch(`/api/agents/${id}/memory${qs}`);
+  },
+  async createAgentMemory(id: string, data: { memory_type?: string; title: string; content: string; tags?: string[]; importance?: number; taskId?: string }): Promise<any> {
+    return apiFetch(`/api/agents/${id}/memory`, { method: 'POST', body: JSON.stringify(data) });
+  },
+  async deleteAgentMemory(id: string, memId: string): Promise<any> {
+    return apiFetch(`/api/agents/${id}/memory/${memId}`, { method: 'DELETE' });
+  },
+  async getAgentSkills(): Promise<any[]> { return apiFetch('/api/agent-skills'); },
+  async createAgentSkill(data: any): Promise<any> { return apiFetch('/api/agent-skills', { method: 'POST', body: JSON.stringify(data) }); },
+  async updateAgentSkill(id: string, data: any): Promise<any> { return apiFetch(`/api/agent-skills/${id}`, { method: 'PUT', body: JSON.stringify(data) }); },
+  async bindAgentSkill(agentId: string, skillId: string): Promise<any> {
+    return apiFetch(`/api/agents/${agentId}/skills/${skillId}`, { method: 'POST' });
+  },
+  async unbindAgentSkill(agentId: string, skillId: string): Promise<any> {
+    return apiFetch(`/api/agents/${agentId}/skills/${skillId}`, { method: 'DELETE' });
+  },
+  async seedAgentDocs(): Promise<any> { return apiFetch('/api/agent-docs/seed', { method: 'POST' }); },
   async getAgentTasks(): Promise<any[]> { return apiFetch('/api/agent-tasks'); },
-  async createAgentTask(data:any): Promise<any> { return apiFetch('/api/agent-tasks',{method:'POST',body:JSON.stringify(data)},120000); },
-  async executeAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/execute`,{method:'POST'},120000); },
+  async getAgentTaskTree(id: string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/tree`); },
+  async createAgentTask(data: any): Promise<any> { return apiFetch('/api/agent-tasks', { method: 'POST', body: JSON.stringify(data) }, 180000); },
+  async executeAgentTask(id: string, cascade = true): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/execute`, { method: 'POST', body: JSON.stringify({ cascade }) }, 180000);
+  },
+  async wakeAgentTask(id: string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/wake`, { method: 'POST' }); },
+  async addAgentTaskComment(id: string, body: string, commentType = 'comment'): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/comments`, { method: 'POST', body: JSON.stringify({ body, commentType }) });
+  },
+  async addAgentTaskDependency(id: string, dependsOnTaskId: string): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/dependencies`, { method: 'POST', body: JSON.stringify({ dependsOnTaskId }) });
+  },
+  async escalateAgentTask(id: string, reason: string): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/escalate`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
   async getAgentRuns(): Promise<any[]> { return apiFetch('/api/agent-runs'); },
-  async planAgentTask(id:string): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/plan`,{method:'POST'},120000); },
-  async reviewAgentTask(id:string,decision:string,note=''): Promise<any> { return apiFetch(`/api/agent-tasks/${id}/review`,{method:'POST',body:JSON.stringify({decision,note})}); },
+  async planAgentTask(id: string, cascade = true): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/plan`, { method: 'POST', body: JSON.stringify({ cascade }) }, 180000);
+  },
+  async reviewAgentTask(id: string, decision: string, note = ''): Promise<any> {
+    return apiFetch(`/api/agent-tasks/${id}/review`, { method: 'POST', body: JSON.stringify({ decision, note }) });
+  },
   async getAgentApprovals(): Promise<any[]> { return apiFetch('/api/agent-approvals'); },
-  async decideAgentApproval(id:string,decision:string,note=''): Promise<any> { return apiFetch(`/api/agent-approvals/${id}/decision`,{method:'POST',body:JSON.stringify({decision,note})},180000); },
+  async decideAgentApproval(id: string, decision: string, note = ''): Promise<any> {
+    return apiFetch(`/api/agent-approvals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, note }) }, 180000);
+  },
+  async runAgentHeartbeat(): Promise<any> { return apiFetch('/api/agent-heartbeat/run', { method: 'POST' }, 180000); },
+  async getAgentTelemetry(): Promise<any> { return apiFetch('/api/agent-telemetry/summary'); },
   async getAgentActivity(): Promise<any[]> { return apiFetch('/api/agent-activity'); },
   // --- Webhooks ---
   async getWebhooks(): Promise<WebhookEndpoint[]> {

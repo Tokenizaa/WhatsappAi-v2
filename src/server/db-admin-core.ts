@@ -769,3 +769,109 @@ export function buildDbAlerts(params: {
 
   return alerts;
 }
+
+export interface CloudSqlBackupRun {
+  id: string;
+  status: string;
+  type: string;
+  instance?: string;
+  startTime: string | null;
+  endTime: string | null;
+  description?: string;
+  location?: string;
+}
+
+export interface BackupVerificationResult {
+  verified: boolean;
+  verificationSource: 'cloudsql_api' | 'operator_declared';
+  code:
+    | 'API_VERIFIED'
+    | 'BACKUP_NOT_FOUND'
+    | 'BACKUP_NOT_SUCCESSFUL'
+    | 'BACKUP_WRONG_INSTANCE'
+    | 'BACKUP_STALE'
+    | 'BACKUP_API_UNAVAILABLE';
+  status: 'api_verified' | 'declared_unverified' | 'api_not_found' | 'api_failed';
+  message: string;
+  matchedBackup?: CloudSqlBackupRun;
+}
+
+export function verifyBackupReferenceAgainstList(params: {
+  backupRef: string;
+  expectedInstance: string;
+  apiAvailable: boolean;
+  liveBackups: CloudSqlBackupRun[];
+  maxAgeDays?: number;
+  nowMs?: number;
+}): BackupVerificationResult {
+  const ref = (params.backupRef || '').trim();
+  if (!params.apiAvailable) {
+    return {
+      verified: false,
+      verificationSource: 'operator_declared',
+      code: 'BACKUP_API_UNAVAILABLE',
+      status: 'declared_unverified',
+      message:
+        'A Cloud SQL Admin API não está acessível neste ambiente (falta roles/cloudsql.viewer / cloudsql.backupRuns.list). O backup foi registrado apenas como declarado pelo operador, NÃO verificado automaticamente.',
+    };
+  }
+
+  const matched = params.liveBackups.find((b) => String(b.id) === ref);
+  if (!matched) {
+    return {
+      verified: false,
+      verificationSource: 'cloudsql_api',
+      code: 'BACKUP_NOT_FOUND',
+      status: 'api_not_found',
+      message: `Backup "${ref}" não foi encontrado na listagem real da Cloud SQL Admin API para a instância ${params.expectedInstance}.`,
+    };
+  }
+
+  if (matched.instance && matched.instance !== params.expectedInstance) {
+    return {
+      verified: false,
+      verificationSource: 'cloudsql_api',
+      code: 'BACKUP_WRONG_INSTANCE',
+      status: 'api_failed',
+      message: `O backup "${ref}" pertence à instância "${matched.instance}", não à instância alvo "${params.expectedInstance}".`,
+      matchedBackup: matched,
+    };
+  }
+
+  if (String(matched.status || '').toUpperCase() !== 'SUCCESSFUL') {
+    return {
+      verified: false,
+      verificationSource: 'cloudsql_api',
+      code: 'BACKUP_NOT_SUCCESSFUL',
+      status: 'api_failed',
+      message: `O backup "${ref}" existe no Cloud SQL, mas seu status é "${matched.status}" (exigido: SUCCESSFUL).`,
+      matchedBackup: matched,
+    };
+  }
+
+  const maxAgeDays = params.maxAgeDays ?? 7;
+  const nowMs = params.nowMs ?? Date.now();
+  const refTime = matched.endTime || matched.startTime;
+  if (refTime) {
+    const parsedMs = new Date(refTime).getTime();
+    if (Number.isFinite(parsedMs) && nowMs - parsedMs > maxAgeDays * 24 * 60 * 60 * 1000) {
+      return {
+        verified: false,
+        verificationSource: 'cloudsql_api',
+        code: 'BACKUP_STALE',
+        status: 'api_failed',
+        message: `O backup "${ref}" é anterior a ${maxAgeDays} dia(s) (${refTime}). Gere um backup recente antes de executar migrações.`,
+        matchedBackup: matched,
+      };
+    }
+  }
+
+  return {
+    verified: true,
+    verificationSource: 'cloudsql_api',
+    code: 'API_VERIFIED',
+    status: 'api_verified',
+    message: `Backup "${ref}" verificado na Cloud SQL Admin API (${matched.type}, status SUCCESSFUL).`,
+    matchedBackup: matched,
+  };
+}

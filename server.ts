@@ -32,6 +32,9 @@ import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
 import { canAccessAssignedRecord } from './src/server/auth-helpers.ts';
 import { createDbAdminRouter } from './src/server/db-admin-routes.ts';
+import { createAgentRouter } from './src/server/agents/agent-routes.ts';
+import { runAgentHeartbeatCycle } from './src/server/agents/agent-runtime.ts';
+import { seedAgentDocsAndSkills } from './src/server/agents/agent-seed.ts';
 import type { SystemSettings, UserRole } from './src/types/index.ts';
 
 const app = express();
@@ -894,156 +897,8 @@ app.get('/api/webhooks/logs', async (_req, res) => {
 
 
 
-/* Durable agent execution and manager-led orchestration */
-const agentWorkLocks = new Set<string>();
-async function executeAgentTaskInternal(taskId: string): Promise<{ status: string; output?: string; error?: string }> {
-  if (agentWorkLocks.has(taskId)) return { status: 'already_running' };
-  agentWorkLocks.add(taskId);
-  let runId = '';
-  try {
-    const claim = await pool.query("UPDATE public.whatsbot_agent_tasks SET status='in_progress',started_at=COALESCE(started_at,NOW()),updated_at=NOW() WHERE id=$1 AND project_id='whatsbot' AND status IN ('todo','queued') RETURNING *",[taskId]);
-    if (!claim.rowCount) return { status: 'not_claimed' };
-    const task = claim.rows[0];
-    const agentResult = await pool.query("SELECT * FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot' AND status='active'",[task.agent_id]);
-    if (!agentResult.rowCount) {
-      await pool.query("UPDATE public.whatsbot_agent_tasks SET status='blocked',blocked_reason='Agente inexistente ou pausado',updated_at=NOW() WHERE id=$1",[taskId]);
-      return { status:'blocked',error:'Agente inexistente ou pausado.' };
-    }
-    const agent=agentResult.rows[0];
-    runId='run-'+crypto.randomUUID();
-    await pool.query("INSERT INTO public.whatsbot_agent_runs(id,project_id,task_id,agent_id,status,model) VALUES($1,'whatsbot',$2,$3,'running',$4)",[runId,taskId,agent.id,agent.model]);
-    await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,run_id,event_type,message) VALUES('whatsbot',$1,$2,$3,'run_started',$4)",[agent.id,taskId,runId,agent.title+' iniciou '+task.title]);
-    const prompt=[
-      'Você é um agente especialista da organização WhatsBot. Execute a tarefa dentro das suas capacidades reais.',
-      'Nome: '+agent.name+'. Cargo: '+agent.title+'. Departamento: '+agent.department+'.',
-      'Identidade: '+agent.soul,'Instruções permanentes: '+agent.instructions,
-      'Capacidades: '+(agent.capabilities||'Análise e produção de entregáveis.'),
-      'Critérios de aceite: '+(task.acceptance_criteria||'Entregue resultado verificável, riscos e próximos passos.'),
-      'Não alegue executar ações externas, acessar sistemas ou alterar dados sem ferramentas e evidências.',
-      'Tarefa: '+task.title,'Descrição: '+task.description,'Objetivo: '+task.goal,
-    ].join('\n\n');
-    const generated=await aiService.generateAgentWorkWithUsage(prompt,agent.model);const output=generated.text;
-    await pool.query("UPDATE public.whatsbot_agent_runs SET status='succeeded',output=$1,input_tokens=$2,output_tokens=$3,total_tokens=$4,finished_at=NOW() WHERE id=$5",[output,generated.inputTokens,generated.outputTokens,generated.totalTokens,runId]);
-    await pool.query("UPDATE public.whatsbot_agent_tasks SET status='review',result=$1,completed_at=NOW(),updated_at=NOW() WHERE id=$2",[output,taskId]);
-    await pool.query("UPDATE public.whatsbot_agents SET last_heartbeat_at=NOW() WHERE id=$1",[agent.id]);
-    await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,run_id,event_type,message) VALUES('whatsbot',$1,$2,$3,'run_succeeded',$4)",[agent.id,taskId,runId,agent.title+' concluiu; entrega aguardando revisão.']);
-    if(task.parent_task_id){
-      const pending=await pool.query("SELECT COUNT(*)::int AS count FROM public.whatsbot_agent_tasks WHERE parent_task_id=$1 AND status NOT IN ('review','done','cancelled')",[task.parent_task_id]);
-      if(pending.rows[0].count===0){
-        const parent=await pool.query("SELECT t.*,a.name,a.title AS agent_title,a.instructions,a.soul,a.model FROM public.whatsbot_agent_tasks t JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.id=$1",[task.parent_task_id]);
-        const children=await pool.query("SELECT title,description,result FROM public.whatsbot_agent_tasks WHERE parent_task_id=$1 ORDER BY created_at",[task.parent_task_id]);
-        if(parent.rowCount){
-          const p=parent.rows[0];
-          const summary=await aiService.generateAgentWork([
-            'Você é '+p.agent_title+' e deve consolidar as entregas dos seus subordinados.',
-            'Instruções: '+p.instructions,'Identidade: '+p.soul,
-            'Objetivo: '+p.title+'\n'+p.description,
-            'Entregas:\n'+children.rows.map((c:any)=>'## '+c.title+'\n'+c.description+'\n'+c.result).join('\n\n'),
-            'Consolide resultados, divergências, pendências, riscos e recomendação executiva. Não invente ações realizadas.',
-          ].join('\n\n'),p.model);
-          await pool.query("UPDATE public.whatsbot_agent_tasks SET status='review',result=$1,completed_at=NOW(),updated_at=NOW() WHERE id=$2",[summary,task.parent_task_id]);
-          await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,event_type,message) VALUES('whatsbot',$1,$2,'delegation_consolidated','Subtarefas concluídas; consolidação do gestor pronta para revisão.')",[p.agent_id,task.parent_task_id]);
-        }
-      }
-    }
-    return {status:'succeeded',output};
-  }catch(error){
-    const message=error instanceof Error?error.message:'Falha desconhecida na execução.';
-    if(runId)await pool.query("UPDATE public.whatsbot_agent_runs SET status='failed',error=$1,finished_at=NOW() WHERE id=$2",[message,runId]).catch(()=>undefined);
-    await pool.query("UPDATE public.whatsbot_agent_tasks SET status='blocked',blocked_reason=$1,updated_at=NOW() WHERE id=$2",[message,taskId]).catch(()=>undefined);
-    return {status:'failed',error:message};
-  }finally{agentWorkLocks.delete(taskId);}
-}
-
-
-async function wakeDueAgentTasks(): Promise<void> {
-  try {
-    const due=await pool.query("SELECT a.id AS agent_id,MIN(t.id) AS task_id FROM public.whatsbot_agents a JOIN public.whatsbot_agent_tasks t ON t.agent_id=a.id WHERE a.project_id='whatsbot' AND a.status='active' AND a.heartbeat_enabled=TRUE AND a.heartbeat_interval_sec>0 AND t.status IN ('todo','queued') AND (a.last_heartbeat_at IS NULL OR a.last_heartbeat_at < NOW()-make_interval(secs=>a.heartbeat_interval_sec)) GROUP BY a.id ORDER BY MIN(t.created_at) LIMIT 10");
-    for(const row of due.rows) void executeAgentTaskInternal(row.task_id);
-  } catch(error) {
-    console.error('[AgentHeartbeat] Failed to wake due agents:',error);
-  }
-}
-
-/* Project-scoped AI agent organization */
-app.get('/api/agents',requirePermission('users','read'),async(_req,res)=>{try{
- const q=await pool.query("SELECT * FROM public.whatsbot_agents WHERE project_id='whatsbot' ORDER BY CASE role WHEN 'executive' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END,department,title");res.json(q.rows);
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar agentes. Aplique as migrações 0012 e 0013.'});}});
-app.post('/api/agents',requirePermission('users','write'),async(req,res)=>{try{
- const b=req.body||{};if(!b.name||!b.title||!['manager','specialist'].includes(b.role))return res.status(400).json({error:'Nome, cargo e papel válido são obrigatórios.'});
- if(!b.reports_to)return res.status(400).json({error:'Todo agente deve ter um gestor responsável.'});
- const parent=await pool.query("SELECT id,role FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot' AND status='active'",[b.reports_to]);
- if(!parent.rowCount||!['executive','manager'].includes(parent.rows[0].role))return res.status(400).json({error:'O responsável deve ser CEO ou gestor ativo.'});
- const id='agent-'+crypto.randomUUID();
- const q=await pool.query("INSERT INTO public.whatsbot_agents(id,project_id,name,title,role,department,reports_to,instructions,soul,model,capabilities) VALUES($1,'whatsbot',$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",[id,b.name,b.title,b.role,b.department||'Geral',b.reports_to,b.instructions||'',b.soul||'',b.model||'gemini-2.5-flash',b.capabilities||'']);
- res.status(201).json(q.rows[0]);
-}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao criar agente.'});}});
-app.put('/api/agents/:id',requirePermission('users','write'),async(req,res)=>{try{
- const b=req.body||{};const cur=await pool.query("SELECT * FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot'",[req.params.id]);
- if(!cur.rowCount)return res.status(404).json({error:'Agente não encontrado.'});
- const current=cur.rows[0];const parent=b.reports_to===undefined?current.reports_to:b.reports_to;
- if(req.params.id==='wb-ceo'&&parent)return res.status(400).json({error:'CEO é a raiz.'});
- if(parent===req.params.id)return res.status(400).json({error:'Hierarquia cíclica.'});
- if(parent){const p=await pool.query("SELECT id,role FROM public.whatsbot_agents WHERE id=$1 AND project_id='whatsbot'",[parent]);if(!p.rowCount||!['executive','manager'].includes(p.rows[0].role))return res.status(400).json({error:'Gestor inválido.'});const cyc=await pool.query("WITH RECURSIVE chain AS (SELECT id,reports_to FROM public.whatsbot_agents WHERE id=$1 UNION ALL SELECT a.id,a.reports_to FROM public.whatsbot_agents a JOIN chain c ON a.id=c.reports_to WHERE a.project_id='whatsbot') SELECT 1 FROM chain WHERE id=$2",[parent,req.params.id]);if(cyc.rowCount)return res.status(400).json({error:'Essa alteração criaria um ciclo.'});}
- const values=[b.name??current.name,b.title??current.title,b.department??current.department,b.status??current.status,b.model??current.model,b.instructions??current.instructions,b.soul??current.soul,parent,b.heartbeat_enabled??current.heartbeat_enabled,b.heartbeat_interval_sec??current.heartbeat_interval_sec,b.capabilities??current.capabilities,b.monthly_budget_usd??current.monthly_budget_usd,req.params.id];
- const q=await pool.query("UPDATE public.whatsbot_agents SET name=$1,title=$2,department=$3,status=$4,model=$5,instructions=$6,soul=$7,reports_to=$8,heartbeat_enabled=$9,heartbeat_interval_sec=$10,capabilities=$11,monthly_budget_usd=$12,updated_at=NOW() WHERE id=$13 AND project_id='whatsbot' RETURNING *",values);
- res.json(q.rows[0]);
-}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao atualizar agente.'});}});
-app.get('/api/agent-tasks',requirePermission('users','read'),async(_req,res)=>{try{
- const q=await pool.query("SELECT t.*,a.title AS agent_title,a.role AS agent_role FROM public.whatsbot_agent_tasks t LEFT JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.project_id='whatsbot' ORDER BY t.created_at DESC");res.json(q.rows);
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar tarefas.'});}});
-app.post('/api/agent-tasks',requirePermission('users','write'),async(req,res)=>{try{
- const b=req.body||{};if(!String(b.title||'').trim())return res.status(400).json({error:'Título obrigatório.'});
- const id='task-'+crypto.randomUUID();const q=await pool.query("INSERT INTO public.whatsbot_agent_tasks(id,project_id,title,description,priority,agent_id,goal) SELECT $1,'whatsbot',$2,$3,$4,a.id,$5 FROM public.whatsbot_agents a WHERE a.id=$6 AND a.project_id='whatsbot' AND a.status='active' RETURNING *",[id,b.title,b.description||'', ['low','medium','high','urgent'].includes(b.priority)?b.priority:'medium',b.goal||b.title,b.agentId]);
- if(!q.rowCount)return res.status(400).json({error:'Agente responsável inválido ou pausado.'});const assigned=await pool.query("SELECT role,wake_on_assignment FROM public.whatsbot_agents WHERE id=$1",[b.agentId]);if(assigned.rows[0]?.role==='specialist'&&assigned.rows[0]?.wake_on_assignment){await executeAgentTaskInternal(id);const refreshed=await pool.query("SELECT * FROM public.whatsbot_agent_tasks WHERE id=$1",[id]);return res.status(201).json(refreshed.rows[0]);}res.status(201).json(q.rows[0]);
-}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Falha ao criar tarefa.'});}});
-app.post('/api/agent-tasks/:id/execute',requirePermission('users','write'),async(req,res)=>{const result=await executeAgentTaskInternal(req.params.id);if(result.status==='not_claimed')return res.status(409).json({error:'Tarefa já iniciada, concluída ou indisponível.'});if(result.status==='failed'||result.status==='blocked')return res.status(502).json({error:result.error||'Execução bloqueada.'});return res.json(result);});
-app.post('/api/agent-tasks/:id/review',requirePermission('users','write'),async(req,res)=>{try{
- const decision=req.body?.decision;const note=String(req.body?.note||'');
- if(!['approved','changes_requested'].includes(decision))return res.status(400).json({error:'Decisão de revisão inválida.'});
- const status=decision==='approved'?'done':'todo';
- const q=await pool.query("UPDATE public.whatsbot_agent_tasks SET status=$1,blocked_reason=$2,updated_at=NOW() WHERE id=$3 AND project_id='whatsbot' AND status='review' RETURNING *",[status,decision==='approved'?'':note,req.params.id]);
- if(!q.rowCount)return res.status(409).json({error:'Tarefa não está aguardando revisão.'});
- await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,event_type,message,metadata) VALUES('whatsbot',$1,$2,'task_reviewed',$3,$4::jsonb)",[q.rows[0].agent_id,q.rows[0].id,decision==='approved'?'Entrega aprovada pelo fundador.':'Ajustes solicitados pelo fundador.',JSON.stringify({decision,note})]);
- res.json({task:q.rows[0]});
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao revisar tarefa.'});}});
-app.post('/api/agent-tasks/:id/plan',requirePermission('users','write'),async(req,res)=>{try{
- const q=await pool.query("SELECT t.*,a.id AS manager_id,a.title AS agent_title,a.instructions,a.soul,a.model FROM public.whatsbot_agent_tasks t JOIN public.whatsbot_agents a ON a.id=t.agent_id WHERE t.id=$1 AND t.project_id='whatsbot'",[req.params.id]);
- if(!q.rowCount)return res.status(404).json({error:'Tarefa não encontrada.'});const task=q.rows[0];
- const reports=await pool.query("SELECT id,name,title,department,instructions,capabilities FROM public.whatsbot_agents WHERE reports_to=$1 AND project_id='whatsbot' AND status='active' ORDER BY title",[task.manager_id]);
- if(!reports.rowCount)return res.status(409).json({error:'Este gestor não possui subordinados ativos.'});
- const prompt=['Você é '+task.agent_title+', gestor responsável por decompor o objetivo em entregas executáveis pela equipe direta.','Objetivo: '+task.title+'\n'+task.description,'Equipe e IDs autorizados: '+JSON.stringify(reports.rows),'Crie de 1 a 8 frentes, cada uma com um único responsável direto, descrição objetiva e critérios de aceite. Use somente IDs listados.','Responda SOMENTE JSON válido: {"summary":"plano executivo","workstreams":[{"title":"...","description":"...","acceptanceCriteria":"...","agentId":"ID_EXATO","priority":"low|medium|high|urgent"}]}'].join('\n\n');
- const raw=await aiService.generateAgentWork(prompt,task.model);const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('O gestor não produziu plano JSON válido.');const plan=JSON.parse(match[0]);
- if(!Array.isArray(plan.workstreams)||plan.workstreams.length<1||plan.workstreams.length>8)throw new Error('O plano deve conter de 1 a 8 frentes.');
- const allowed=new Set(reports.rows.map((x:any)=>x.id));for(const w of plan.workstreams){if(!allowed.has(w.agentId)||!String(w.title||'').trim()||!String(w.description||'').trim())throw new Error('Plano contém agente não subordinado ou frente incompleta.');}
- const id='approval-'+crypto.randomUUID();await pool.query("INSERT INTO public.whatsbot_agent_approvals(id,project_id,type,title,summary,payload,requester_agent_id,task_id) VALUES($1,'whatsbot','strategy',$2,$3,$4::jsonb,$5,$6)",[id,'Estratégia: '+task.title,plan.summary||'Plano de delegação proposto.',JSON.stringify({workstreams:plan.workstreams}),task.manager_id,task.id]);
- await pool.query("UPDATE public.whatsbot_agent_tasks SET status='awaiting_approval',updated_at=NOW() WHERE id=$1",[task.id]);
- await pool.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,event_type,message,metadata) VALUES('whatsbot',$1,$2,'strategy_submitted','Plano enviado ao fundador para aprovação.',$3::jsonb)",[task.manager_id,task.id,JSON.stringify({approvalId:id})]);
- res.status(201).json({id,type:'strategy',title:'Estratégia: '+task.title,summary:plan.summary,workstreams:plan.workstreams,status:'pending'});
-}catch(e){res.status(502).json({error:e instanceof Error?e.message:'Falha ao planejar delegação.'});}});
-app.get('/api/agent-approvals',requirePermission('users','read'),async(_req,res)=>{try{
- const q=await pool.query("SELECT p.*,a.title AS requester_title,t.title AS task_title FROM public.whatsbot_agent_approvals p LEFT JOIN public.whatsbot_agents a ON a.id=p.requester_agent_id LEFT JOIN public.whatsbot_agent_tasks t ON t.id=p.task_id WHERE p.project_id='whatsbot' ORDER BY p.created_at DESC");res.json(q.rows);
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar aprovações.'});}});
-app.post('/api/agent-approvals/:id/decision',requirePermission('users','write'),async(req,res)=>{const client=await pool.connect();let created:any[]=[];try{
- await client.query('BEGIN');const decision=req.body?.decision;const note=String(req.body?.note||'');if(!['approved','rejected','revision_requested'].includes(decision)){await client.query('ROLLBACK');return res.status(400).json({error:'Decisão inválida.'});}
- const q=await client.query("SELECT * FROM public.whatsbot_agent_approvals WHERE id=$1 AND project_id='whatsbot' AND status IN ('pending','revision_requested') FOR UPDATE",[req.params.id]);if(!q.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Aprovação não encontrada ou já resolvida.'});}const approval=q.rows[0];
- if(decision==='approved'){
-  const parent=await client.query("SELECT * FROM public.whatsbot_agent_tasks WHERE id=$1 FOR UPDATE",[approval.task_id]);if(!parent.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Tarefa original não encontrada.'});}
-  for(const w of (approval.payload.workstreams||[])){const id='task-'+crypto.randomUUID();const child=await client.query("INSERT INTO public.whatsbot_agent_tasks(id,project_id,title,description,priority,agent_id,created_by_agent_id,parent_task_id,goal,acceptance_criteria,reviewer_agent_id) VALUES($1,'whatsbot',$2,$3,$4,$5,$6,$7,$8,$9,$6) RETURNING *",[id,w.title,w.description,['low','medium','high','urgent'].includes(w.priority)?w.priority:'medium',w.agentId,approval.requester_agent_id,approval.task_id,parent.rows[0].goal||parent.rows[0].title,w.acceptanceCriteria||'Entrega verificável e riscos identificados.']);created.push(child.rows[0]);}
-  await client.query("UPDATE public.whatsbot_agent_tasks SET status='in_progress',updated_at=NOW() WHERE id=$1",[approval.task_id]);
- }
- await client.query("UPDATE public.whatsbot_agent_approvals SET status=$1,decision_note=$2,resolved_at=NOW() WHERE id=$3",[decision,note,approval.id]);
- await client.query("INSERT INTO public.whatsbot_agent_activity(project_id,agent_id,task_id,event_type,message,metadata) VALUES('whatsbot',$1,$2,'approval_decided',$3,$4::jsonb)",[approval.requester_agent_id,approval.task_id,'Decisão do fundador: '+decision,JSON.stringify({approvalId:approval.id,note})]);
- await client.query('COMMIT');
- if(decision==='approved'){const outcomes=await Promise.all(created.map((t:any)=>executeAgentTaskInternal(t.id)));const failed=outcomes.filter(x=>x.status==='failed'||x.status==='blocked');if(failed.length)await pool.query("UPDATE public.whatsbot_agent_tasks SET status='blocked',blocked_reason=$1,updated_at=NOW() WHERE id=$2",[failed.map(x=>x.error).join('; '),q.rows[0].task_id]);}
- res.json({id:approval.id,status:decision,createdTasks:created.length});
-}catch(e){await client.query('ROLLBACK').catch(()=>undefined);res.status(502).json({error:e instanceof Error?e.message:'Falha ao registrar decisão.'});}finally{client.release();}});
-app.get('/api/agent-runs',requirePermission('users','read'),async(_req,res)=>{try{
- const q=await pool.query("SELECT r.*,a.title AS agent_title,t.title AS task_title FROM public.whatsbot_agent_runs r JOIN public.whatsbot_agents a ON a.id=r.agent_id JOIN public.whatsbot_agent_tasks t ON t.id=r.task_id WHERE r.project_id='whatsbot' ORDER BY r.started_at DESC LIMIT 100");res.json(q.rows);
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar execuções.'});}});
-app.get('/api/agent-activity',requirePermission('users','read'),async(_req,res)=>{try{
- const q=await pool.query("SELECT x.*,a.title AS agent_title,t.title AS task_title FROM public.whatsbot_agent_activity x LEFT JOIN public.whatsbot_agents a ON a.id=x.agent_id LEFT JOIN public.whatsbot_agent_tasks t ON t.id=x.task_id WHERE x.project_id='whatsbot' ORDER BY x.created_at DESC LIMIT 200");res.json(q.rows);
-}catch(e){res.status(500).json({error:e instanceof Error?e.message:'Falha ao carregar atividade.'});}});
+/* Project-scoped Autonomous Multi-Agent OS */
+app.use('/api', createAgentRouter(pool, 'whatsbot'));
 
 // --- Analytics ---
 app.get('/api/analytics', async (_req, res) => {
@@ -1195,9 +1050,24 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    const heartbeatTimer = setInterval(() => { void wakeDueAgentTasks(); }, 60000);
+    void seedAgentDocsAndSkills(pool, 'whatsbot')
+      .then((res) => {
+        if (res.docsInserted > 0 || res.skillsInserted > 0 || res.bindingsInserted > 0) {
+          console.log('[AgentOS] Seeded defaults:', res);
+        }
+      })
+      .catch((err) => {
+        console.error('[AgentOS] Failed to seed agent docs/skills:', err);
+      });
+    const heartbeatTimer = setInterval(() => {
+      void runAgentHeartbeatCycle(pool, { projectId: 'whatsbot', cascade: true }).catch((err) => {
+        console.error('[AgentHeartbeat] Cycle failed:', err);
+      });
+    }, 60000);
     (heartbeatTimer as NodeJS.Timeout).unref?.();
-    void wakeDueAgentTasks();
+    void runAgentHeartbeatCycle(pool, { projectId: 'whatsbot', cascade: true }).catch((err) => {
+      console.error('[AgentHeartbeat] Initial cycle failed:', err);
+    });
     console.log(
       `[WhatsBot] Server running on http://0.0.0.0:${PORT} in ${
         isProduction ? 'production' : 'development'

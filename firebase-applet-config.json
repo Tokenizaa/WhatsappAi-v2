@@ -3,6 +3,7 @@
   "appId": "1:51445402877:web:6762181c6001d906ed4294",
   "apiKey": "AIzaSyANzHdcLjjgcAvOiBzU9SOo-vyo2INAuM4",
   "authDomain": "absolute-presence-9v85f.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-remixwhatsbot-5386a404-af4c-42c0-bb17-554e61c6eb3d",
   "storageBucket": "absolute-presence-9v85f.firebasestorage.app",
   "messagingSenderId": "51445402877",
   "measurementId": "",

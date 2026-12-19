@@ -74,11 +74,13 @@ function statusBadgeClasses(status: string): string {
     case 'success':
     case 'ok':
     case 'confirmed':
+    case 'api_verified':
       return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
     case 'atencao':
     case 'warning':
     case 'pending':
     case 'medium':
+    case 'declared_unverified':
       return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
     case 'degradado':
     case 'divergente':
@@ -89,9 +91,28 @@ function statusBadgeClasses(status: string): string {
     case 'critical':
     case 'desconectado':
     case 'sem_permissao':
+    case 'api_not_found':
+    case 'api_failed':
       return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
     default:
       return 'bg-zinc-800 text-zinc-300 border-zinc-700';
+  }
+}
+
+function backupStatusLabel(status: string): string {
+  switch (status) {
+    case 'api_verified':
+      return 'Verificado na API Cloud SQL';
+    case 'declared_unverified':
+      return 'Declarado · não verificado na API';
+    case 'api_not_found':
+      return 'Não encontrado na API';
+    case 'api_failed':
+      return 'Falha na validação API';
+    case 'confirmed':
+      return 'Legado (sem fonte API)';
+    default:
+      return status;
   }
 }
 
@@ -343,7 +364,7 @@ export const DatabaseAdminView: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      await api.recordDbBackup({
+      const res = await api.recordDbBackup({
         backupRef: newBackupRef.trim(),
         backupType: newBackupType,
         relatedMigration: newBackupMigration.trim() || undefined,
@@ -354,7 +375,10 @@ export const DatabaseAdminView: React.FC = () => {
       setNewBackupMigration('');
       setNewBackupStrategy('');
       setNewBackupNotes('');
-      setNotice('Confirmação de backup registrada no PostgreSQL.');
+      setNotice(
+        res?.verification?.message ||
+          'Referência de backup registrada no PostgreSQL.',
+      );
       await loadBackups();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao registrar backup.');
@@ -528,6 +552,15 @@ export const DatabaseAdminView: React.FC = () => {
                     </p>
                   </div>
                 </div>
+
+                {overview.auditLoadError && (
+                  <div className="rounded-xl border border-amber-800/70 bg-amber-950/30 p-3.5 text-xs text-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      Aviso ao consultar trilha de auditoria (<span className="font-mono">db_admin_audit_logs</span>): {overview.auditLoadError}
+                    </span>
+                  </div>
+                )}
 
                 {overview.alerts?.length > 0 && (
                   <div className="space-y-2">
@@ -816,14 +849,38 @@ export const DatabaseAdminView: React.FC = () => {
                       </div>
                     ))}
 
+                    {migrationPlan.recordsLoadError && (
+                      <div className="rounded-lg border border-rose-800/70 bg-rose-950/40 p-3 text-xs text-rose-200">
+                        <b>Erro ao ler registros de backup:</b> {migrationPlan.recordsLoadError}
+                      </div>
+                    )}
+
+                    <div
+                      className={`rounded-lg border p-3 text-xs ${
+                        migrationPlan.hasRealBackupVerificationAvailable
+                          ? 'border-emerald-800/60 bg-emerald-950/20 text-emerald-200'
+                          : 'border-amber-800/70 bg-amber-950/30 text-amber-200'
+                      }`}
+                    >
+                      <b>Verificação de backup na Cloud SQL Admin API:</b>{' '}
+                      {migrationPlan.cloudSqlApiMessage ||
+                        'Status da verificação automática indisponível.'}
+                    </div>
+
+                    {migrationPlan.hasDestructive && !migrationPlan.hasRealBackupVerificationAvailable && (
+                      <div className="rounded-lg border border-rose-800/80 bg-rose-950/50 p-3 text-xs text-rose-200 font-medium">
+                        Execução bloqueada: este plano contém operações destrutivas e a verificação real via Cloud SQL Admin API (<span className="font-mono">roles/cloudsql.viewer</span>) não está disponível neste ambiente.
+                      </div>
+                    )}
+
                     <div className="rounded-lg border border-zinc-700 bg-zinc-900 p-4 space-y-3 text-xs">
                       <h4 className="font-semibold text-zinc-100">Confirmação obrigatória antes de aplicar</h4>
                       <label className="block text-zinc-400">
-                        Referência / ID do backup verificado no Cloud SQL
+                        ID / Referência do backup no Cloud SQL
                         <input
                           value={backupRef}
                           onChange={(e) => setBackupRef(e.target.value)}
-                          placeholder="Ex: backup-manual-2026-12-18"
+                          placeholder="Ex: 1734567890000"
                           className="mt-1 block w-full rounded-lg bg-[#09090B] border border-zinc-700 px-3 py-2 text-zinc-100 font-mono text-xs"
                         />
                       </label>
@@ -843,7 +900,14 @@ export const DatabaseAdminView: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        disabled={busy || !migrations?.canApplyViaUi || !backupConfirmed || !backupRef.trim() || (migrationPlan.hasDestructive && !confirmDestructive)}
+                        disabled={
+                          busy ||
+                          !migrations?.canApplyViaUi ||
+                          !backupConfirmed ||
+                          !backupRef.trim() ||
+                          (migrationPlan.hasDestructive &&
+                            (!confirmDestructive || !migrationPlan.hasRealBackupVerificationAvailable))
+                        }
                         onClick={() => void handleApplyMigrations()}
                         className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 font-semibold"
                       >
@@ -1084,6 +1148,9 @@ export const DatabaseAdminView: React.FC = () => {
                     </button>
                   </div>
                 </div>
+                <p className="text-[11px] text-zinc-400 bg-zinc-900/60 border border-zinc-800 rounded-lg px-3 py-2">
+                  Fronteira real de segurança imposta pelo PostgreSQL: <span className="font-mono text-zinc-200">BEGIN READ ONLY</span> + <span className="font-mono text-zinc-200">default_transaction_read_only = on</span> + <span className="font-mono text-zinc-200">lock_timeout = 2s</span> + role restrita de runtime (validação léxica é apenas camada adicional).
+                </p>
                 <textarea
                   value={sqlInput}
                   onChange={(e) => setSqlInput(e.target.value)}
@@ -1164,7 +1231,12 @@ export const DatabaseAdminView: React.FC = () => {
 
                 <div className="grid lg:grid-cols-[1fr_360px] gap-4">
                   <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3">
-                    <h3 className="text-sm font-semibold">Backups confirmados e associados a migrações</h3>
+                    <h3 className="text-sm font-semibold">Registros de backup e status de verificação</h3>
+                    {backups.recordsLoadError && (
+                      <div className="rounded-lg border border-rose-800/70 bg-rose-950/40 p-3 text-xs text-rose-200">
+                        <b>Erro ao carregar registros de backup no banco:</b> {backups.recordsLoadError}
+                      </div>
+                    )}
                     {backups.liveBackups?.length > 0 && (
                       <div className="space-y-2 mb-4">
                         <p className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">Cloud SQL (ao vivo)</p>
@@ -1177,20 +1249,25 @@ export const DatabaseAdminView: React.FC = () => {
                       </div>
                     )}
                     {backups.recordedBackups?.length === 0 ? (
-                      <p className="text-xs text-zinc-500">Nenhuma confirmação de backup registrada ainda neste banco.</p>
+                      <p className="text-xs text-zinc-500">Nenhuma referência de backup registrada ainda neste banco.</p>
                     ) : (
                       <div className="space-y-2">
                         {backups.recordedBackups.map((b: any) => (
                           <div key={b.id} className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-900/60 text-xs space-y-1">
-                            <div className="flex justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <b className="font-mono text-zinc-100">{b.backup_ref}</b>
-                              <span className={`px-2 py-0.5 rounded border text-[10px] uppercase ${statusBadgeClasses(b.status)}`}>
-                                {b.backup_type} · {b.status}
+                              <span className={`px-2 py-0.5 rounded border text-[10px] uppercase font-semibold ${statusBadgeClasses(b.status)}`}>
+                                {b.backup_type} · {backupStatusLabel(b.status)}
                               </span>
                             </div>
                             <p className="text-zinc-400">
                               {b.related_migration ? `Migração: ${b.related_migration} · ` : ''}Registrado por {b.recorded_by} em {formatDate(b.created_at)}
+                              {b.verification_source ? ` · Fonte: ${b.verification_source}` : ''}
+                              {b.cloudsql_backup_status ? ` · API: ${b.cloudsql_backup_status}` : ''}
                             </p>
+                            {b.verified_at && (
+                              <p className="text-emerald-400/90 text-[11px]">Verificado na API em {formatDate(b.verified_at)}</p>
+                            )}
                             {b.recovery_strategy && <p className="text-zinc-500">Recuperação: {b.recovery_strategy}</p>}
                           </div>
                         ))}
@@ -1199,7 +1276,12 @@ export const DatabaseAdminView: React.FC = () => {
                   </div>
 
                   <form onSubmit={handleRecordBackup} className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-3 h-fit">
-                    <h3 className="text-sm font-semibold">Registrar backup verificado</h3>
+                    <h3 className="text-sm font-semibold">Registrar referência de backup</h3>
+                    <p className="text-[11px] text-zinc-400">
+                      {backups.cloudSqlApiStatus === 'connected'
+                        ? 'A referência será validada diretamente na Cloud SQL Admin API (existência, instância, status SUCCESSFUL e idade máxima de 7 dias).'
+                        : 'Sem acesso à Cloud SQL Admin API neste ambiente: o registro será salvo como declarado pelo operador (não verificado automaticamente) e não libera migrações destrutivas.'}
+                    </p>
                     <label className="block text-xs text-zinc-400">
                       ID / Referência do backup *
                       <input

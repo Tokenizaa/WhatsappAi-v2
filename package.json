@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "db:init": "node scripts/install-sqlite.mjs",
     "db:install": "node scripts/install-sqlite.mjs",
-    "test": "tsx --test src/server/*.test.ts src/server/whatsapp/*.test.ts",
+    "test": "tsx --test src/server/*.test.ts src/server/whatsapp/*.test.ts src/server/agents/*.test.ts",
     "db:generate": "drizzle-kit generate --config=src/db/drizzle.config.ts",
     "db:migrate:check": "node scripts/db-migrate.mjs check",
     "db:migrate:plan": "node scripts/db-migrate.mjs plan",
