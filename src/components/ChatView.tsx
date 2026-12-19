@@ -71,6 +71,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onRefresh
 }) => {
   const [selectedConvId, setSelectedConvId] = useState<string>(conversations[0]?.id || '');
+
+  useEffect(() => {
+    if (!selectedConvId && conversations.length > 0) {
+      setSelectedConvId(conversations[0].id);
+    }
+  }, [conversations, selectedConvId]);
   const [activeTab, setActiveTab] = useState<'all' | 'mine' | 'unread' | 'closed'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -185,8 +191,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const newMsg = await api.sendMessage({
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
-        conversationId: currentConv.id,
-        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         text: text.trim(),
         type: 'text'
@@ -221,8 +225,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const newMsg = await api.sendMessage({
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
-        conversationId: currentConv.id,
-        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         text: mediaCaption.trim(),
         type: mediaType,
@@ -254,8 +256,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const newMsg = await api.sendProduct({
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
-        conversationId: currentConv.id,
-        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         productId: prod.id
       });
@@ -277,8 +277,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const newMsg = await api.sendInteractive({
         instanceId: currentInstance.id,
-        conversationId: currentConv.id,
-        conversationId: currentConv.id,
         conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         interactiveData: {
