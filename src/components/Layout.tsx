@@ -22,6 +22,7 @@ import {
   Menu,
   X,
   LogOut,
+  Database,
 } from 'lucide-react';
 import { WhatsAppInstance, Conversation, SystemUser } from '../types';
 import { SafeAvatar } from './SafeMedia';
@@ -41,6 +42,7 @@ export type ActiveTab =
   | 'agents'
   | 'users'
   | 'logs'
+  | 'database'
   | 'settings';
 
 interface LayoutProps {
@@ -159,6 +161,17 @@ export const Layout: React.FC<LayoutProps> = ({
           { id: 'sdk', label: 'API e SDK', icon: Code2 },
         ],
       },
+      ...(canManageWorkspace
+        ? [
+            {
+              id: 'infra',
+              label: 'Infraestrutura',
+              items: [
+                { id: 'database' as ActiveTab, label: 'Banco de Dados', icon: Database },
+              ],
+            },
+          ]
+        : []),
       {
         id: 'system',
         label: 'Administração',

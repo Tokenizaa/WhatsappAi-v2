@@ -475,5 +475,85 @@ export const api = {
 
   async deleteApiKey(id: string): Promise<void> {
     return apiFetch(`/api/apikeys/${id}`, { method: 'DELETE' });
+  },
+
+  // --- Database Administration Center ---
+  async getDbAdminOverview(): Promise<any> {
+    return apiFetch('/api/admin/db/overview');
+  },
+  async runDbDiagnostics(): Promise<any> {
+    return apiFetch('/api/admin/db/diagnostics/run', { method: 'POST' }, 60000);
+  },
+  async getDbMigrations(): Promise<any> {
+    return apiFetch('/api/admin/db/migrations');
+  },
+  async generateDbMigrationPlan(): Promise<any> {
+    return apiFetch('/api/admin/db/migrations/plan', { method: 'POST' });
+  },
+  async applyDbMigrations(payload: {
+    backupConfirmed: boolean;
+    backupRef?: string;
+    confirmProduction?: boolean;
+    confirmDestructive?: boolean;
+  }): Promise<any> {
+    return apiFetch('/api/admin/db/migrations/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, 120000);
+  },
+  async getDbPermissions(audit = false): Promise<any> {
+    return apiFetch(`/api/admin/db/permissions${audit ? '?audit=1' : ''}`);
+  },
+  async getDbExplorerSchema(): Promise<any> {
+    return apiFetch('/api/admin/db/explorer/schema');
+  },
+  async inspectDbTable(tableName: string): Promise<any> {
+    return apiFetch(`/api/admin/db/explorer/tables/${encodeURIComponent(tableName)}`);
+  },
+  async executeDbReadOnlyQuery(sql: string, maxRows = 100): Promise<any> {
+    return apiFetch('/api/admin/db/explorer/query', {
+      method: 'POST',
+      body: JSON.stringify({ sql, maxRows }),
+    });
+  },
+  async exportDbQueryCsv(sql: string): Promise<string> {
+    const token = await getFreshIdToken(false);
+    const res = await fetch('/api/admin/db/explorer/export', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ sql }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.error || `Erro HTTP ${res.status} ao exportar CSV.`);
+    }
+    return res.text();
+  },
+  async getDbBackups(): Promise<any> {
+    return apiFetch('/api/admin/db/backups');
+  },
+  async recordDbBackup(payload: {
+    backupRef: string;
+    backupType: 'automated' | 'manual' | 'pitr';
+    relatedMigration?: string;
+    recoveryStrategy?: string;
+    notes?: string;
+    backupTimestamp?: string;
+  }): Promise<any> {
+    return apiFetch('/api/admin/db/backups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async getDbMonitoring(): Promise<any> {
+    return apiFetch('/api/admin/db/monitoring');
+  },
+  async getDbAuditLogs(limit = 100, status?: string): Promise<any[]> {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (status) qs.set('status', status);
+    return apiFetch(`/api/admin/db/audit?${qs.toString()}`);
   }
 };

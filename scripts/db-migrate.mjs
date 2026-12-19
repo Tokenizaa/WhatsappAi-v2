@@ -20,6 +20,7 @@ function usage() {
     '  npm run db:migrate:plan',
     '  npm run db:migrate:status',
     '  npm run db:migrate:verify',
+    '  npm run db:migrate:history',
     '  npm run db:migrate:apply',
     '',
     'Em produção:',
@@ -71,7 +72,8 @@ function createPool() {
     );
   }
 
-  const ssl = process.env.SQL_MIGRATION_SSL === 'true'
+  const isSocket = host.startsWith('/');
+  const ssl = !isSocket && process.env.SQL_MIGRATION_SSL === 'true'
     ? { rejectUnauthorized: true }
     : false;
 
@@ -167,7 +169,7 @@ async function main() {
     }
     return;
   }
-  if (!['status', 'verify', 'apply'].includes(command)) {
+  if (!['status', 'verify', 'apply', 'history'].includes(command)) {
     usage();
     throw new Error('Comando desconhecido: ' + command);
   }
@@ -195,6 +197,15 @@ async function main() {
     }
 
     const applied = await readApplied(client);
+    if (command === 'history') {
+      console.log('Histórico em ' + TABLE + ': ' + applied.length + ' registro(s)');
+      for (const row of applied) {
+        console.log(
+          `${new Date(row.applied_at).toISOString()}  ${row.migration_name}  by=${row.applied_by}  ${row.execution_ms}ms  sha256:${String(row.checksum_sha256).trim()}`,
+        );
+      }
+      return;
+    }
     const pending = printPlan(migrations, applied);
 
     if (command === 'verify') {

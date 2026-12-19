@@ -18,6 +18,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     'apikeys:*',
     'analytics:*',
     'settings:*',
+    'database:*',
     'logs:read',
   ],
   supervisor: [

@@ -18,7 +18,8 @@
     "db:migrate:plan": "node scripts/db-migrate.mjs plan",
     "db:migrate:status": "node scripts/db-migrate.mjs status",
     "db:migrate:verify": "node scripts/db-migrate.mjs verify",
-    "db:migrate:apply": "node scripts/db-migrate.mjs apply --apply"
+    "db:migrate:history": "node scripts/db-migrate.mjs history",
+    "db:migrate:apply": "node scripts/db-migrate.mjs apply"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

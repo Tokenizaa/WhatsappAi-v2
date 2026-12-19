@@ -1,9 +1,15 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
+  bigint,
   boolean,
+  char,
+  check,
   doublePrecision,
+  index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   serial,
   text,
@@ -306,6 +312,238 @@ export const appSettings = pgTable('app_settings', {
   campaignDelayMs: integer('campaign_delay_ms').notNull().default(3500),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const whatsbotAgents = pgTable(
+  'whatsbot_agents',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    name: text('name').notNull(),
+    title: text('title').notNull(),
+    role: text('role').notNull(),
+    department: text('department').notNull(),
+    reportsTo: text('reports_to').references((): AnyPgColumn => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    status: text('status').notNull().default('active'),
+    adapter: text('adapter').notNull().default('gemini_api'),
+    model: text('model').notNull().default('gemini-2.5-flash'),
+    instructions: text('instructions').notNull().default(''),
+    soul: text('soul').notNull().default(''),
+    capabilities: text('capabilities').notNull().default(''),
+    adapterConfig: jsonb('adapter_config').$type<Record<string, unknown>>().notNull().default({}),
+    runtimeConfig: jsonb('runtime_config')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({
+        heartbeat: {
+          enabled: false,
+          intervalSec: 0,
+          wakeOnAssignment: true,
+          wakeOnDemand: true,
+        },
+      }),
+    heartbeatEnabled: boolean('heartbeat_enabled').notNull().default(false),
+    heartbeatIntervalSec: integer('heartbeat_interval_sec').notNull().default(0),
+    wakeOnAssignment: boolean('wake_on_assignment').notNull().default(true),
+    wakeOnDemand: boolean('wake_on_demand').notNull().default(true),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
+    monthlyBudgetUsd: numeric('monthly_budget_usd', { precision: 10, scale: 2 })
+      .notNull()
+      .default('0'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agents_project_idx').on(table.projectId),
+    check('whatsbot_agents_role_check', sql`${table.role} IN ('executive', 'manager', 'specialist')`),
+    check('whatsbot_agents_status_check', sql`${table.status} IN ('active', 'paused', 'archived')`),
+    check('whatsbot_agents_heartbeat_interval_check', sql`${table.heartbeatIntervalSec} >= 0`),
+    check('whatsbot_agents_budget_check', sql`${table.monthlyBudgetUsd} >= 0`),
+  ],
+);
+
+export const whatsbotAgentTasks = pgTable(
+  'whatsbot_agent_tasks',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    status: text('status').notNull().default('todo'),
+    priority: text('priority').notNull().default('medium'),
+    agentId: text('agent_id').references(() => whatsbotAgents.id, { onDelete: 'set null' }),
+    createdByAgentId: text('created_by_agent_id').references(() => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    parentTaskId: text('parent_task_id').references((): AnyPgColumn => whatsbotAgentTasks.id, {
+      onDelete: 'set null',
+    }),
+    goal: text('goal').notNull().default(''),
+    result: text('result').notNull().default(''),
+    blockedReason: text('blocked_reason').notNull().default(''),
+    acceptanceCriteria: text('acceptance_criteria').notNull().default(''),
+    reviewerAgentId: text('reviewer_agent_id').references(() => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agent_tasks_project_idx').on(table.projectId, table.status, table.priority),
+  ],
+);
+
+export const whatsbotAgentRuns = pgTable(
+  'whatsbot_agent_runs',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => whatsbotAgents.id, { onDelete: 'restrict' }),
+    status: text('status').notNull(),
+    model: text('model').notNull(),
+    output: text('output').notNull().default(''),
+    error: text('error').notNull().default(''),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('whatsbot_agent_runs_project_idx').on(table.projectId, table.startedAt.desc()),
+    uniqueIndex('whatsbot_agent_one_running_task_idx')
+      .on(table.taskId)
+      .where(sql`${table.status} = 'running'`),
+  ],
+);
+
+export const whatsbotAgentApprovals = pgTable(
+  'whatsbot_agent_approvals',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    summary: text('summary').notNull().default(''),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+    requesterAgentId: text('requester_agent_id').references(() => whatsbotAgents.id, {
+      onDelete: 'set null',
+    }),
+    taskId: text('task_id').references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('pending'),
+    decisionNote: text('decision_note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('whatsbot_agent_approvals_project_idx').on(
+      table.projectId,
+      table.status,
+      table.createdAt.desc(),
+    ),
+    check(
+      'whatsbot_agent_approvals_type_check',
+      sql`${table.type} IN ('strategy', 'hire_agent', 'budget_override', 'action')`,
+    ),
+    check(
+      'whatsbot_agent_approvals_status_check',
+      sql`${table.status} IN ('pending', 'approved', 'rejected', 'revision_requested')`,
+    ),
+  ],
+);
+
+export const whatsbotAgentActivity = pgTable(
+  'whatsbot_agent_activity',
+  {
+    id: bigint('id', { mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    agentId: text('agent_id').references(() => whatsbotAgents.id, { onDelete: 'set null' }),
+    taskId: text('task_id').references(() => whatsbotAgentTasks.id, { onDelete: 'set null' }),
+    runId: text('run_id').references(() => whatsbotAgentRuns.id, { onDelete: 'set null' }),
+    eventType: text('event_type').notNull(),
+    message: text('message').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('whatsbot_agent_activity_project_idx').on(table.projectId, table.createdAt.desc()),
+  ],
+);
+
+export const whatsbotSchemaMigrations = pgTable(
+  'whatsbot_schema_migrations',
+  {
+    id: bigint('id', { mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    migrationName: text('migration_name').notNull().unique(),
+    checksumSha256: char('checksum_sha256', { length: 64 }).notNull(),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
+    appliedBy: text('applied_by').notNull(),
+    executionMs: integer('execution_ms').notNull(),
+  },
+  (table) => [
+    check('whatsbot_schema_migrations_exec_ms_check', sql`${table.executionMs} >= 0`),
+  ],
+);
+
+export const dbAdminAuditLogs = pgTable(
+  'db_admin_audit_logs',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    action: text('action').notNull(),
+    actorUid: text('actor_uid'),
+    actorEmail: text('actor_email'),
+    actorRole: text('actor_role'),
+    status: text('status').notNull(),
+    durationMs: integer('duration_ms').notNull().default(0),
+    executionId: text('execution_id').notNull(),
+    target: text('target'),
+    summary: text('summary').notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('db_admin_audit_logs_project_created_idx').on(table.projectId, table.createdAt.desc()),
+    check(
+      'db_admin_audit_logs_status_check',
+      sql`${table.status} IN ('success', 'warning', 'error', 'blocked')`,
+    ),
+    check('db_admin_audit_logs_duration_check', sql`${table.durationMs} >= 0`),
+  ],
+);
+
+export const dbBackupRecords = pgTable(
+  'db_backup_records',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull().default('whatsbot'),
+    backupRef: text('backup_ref').notNull(),
+    backupType: text('backup_type').notNull().default('manual'),
+    status: text('status').notNull().default('confirmed'),
+    instanceName: text('instance_name').notNull(),
+    relatedMigration: text('related_migration'),
+    recoveryStrategy: text('recovery_strategy').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    recordedBy: text('recorded_by').notNull(),
+    backupTimestamp: timestamp('backup_timestamp', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('db_backup_records_project_created_idx').on(table.projectId, table.createdAt.desc()),
+    check(
+      'db_backup_records_type_check',
+      sql`${table.backupType} IN ('automated', 'manual', 'pitr')`,
+    ),
+  ],
+);
 
 export const usersRelations = relations(users, ({ many }) => ({
   instances: many(instances),

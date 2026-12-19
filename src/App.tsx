@@ -14,6 +14,7 @@ import { SdkDocsView } from './components/SdkDocsView';
 import { UsersView } from './components/UsersView';
 import { AgentsView } from './components/AgentsView';
 import { LogsView } from './components/LogsView';
+import { DatabaseAdminView } from './components/DatabaseAdminView';
 import { SettingsView } from './components/SettingsView';
 import { CatalogView } from './components/CatalogView';
 import { CampaignsView } from './components/CampaignsView';
@@ -630,6 +631,11 @@ export default function App() {
           onRefresh={refreshAll}
         />
       )}
+
+      {activeTab === 'database' &&
+        (authState.user.role === 'super_admin' || authState.user.role === 'admin') && (
+          <DatabaseAdminView />
+        )}
 
       {activeTab === 'settings' && (
         <SettingsView />

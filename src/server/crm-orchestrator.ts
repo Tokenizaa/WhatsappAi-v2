@@ -26,7 +26,7 @@ function isWithinBusinessHours(hours: {
 }): boolean {
   if (!hours?.enabled) return true;
   const parseMinutes = (value: string) => {
-    const match = /^(\\d{2}):(\\d{2})$/.exec(value || '');
+    const match = /^(\d{2}):(\d{2})$/.exec(value || '');
     if (!match) return null;
     const hour = Number(match[1]);
     const minute = Number(match[2]);

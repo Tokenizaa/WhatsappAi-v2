@@ -31,6 +31,7 @@ import { CampaignWorker } from './src/server/campaign-worker.ts';
 import { pgAuthBackend } from './src/db/wa-auth-backend.ts';
 import { validatePublicHttpUrl } from './src/server/webhook-security.ts';
 import { canAccessAssignedRecord } from './src/server/auth-helpers.ts';
+import { createDbAdminRouter } from './src/server/db-admin-routes.ts';
 import type { SystemSettings, UserRole } from './src/types/index.ts';
 
 const app = express();
@@ -436,7 +437,7 @@ app.get('/api/conversations/:id', async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write'), async (req, res) => {
+app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const { agentId, agentName } = req.body;
     const existing = await pgRepo.getConversation(req.params.id);
@@ -460,7 +461,7 @@ app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write')
   }
 });
 
-app.post('/api/conversations/:id/status', requirePermission('contacts', 'write'), async (req, res) => {
+app.post('/api/conversations/:id/status', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const { status } = req.body;
     const existing = await pgRepo.getConversation(req.params.id);
@@ -496,7 +497,7 @@ app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), 
   }
 });
 
-app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write'), async (req, res) => {
+app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const conv = await pgRepo.getConversation(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
@@ -511,7 +512,7 @@ app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write
   }
 });
 
-app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'), async (req, res) => {
+app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const conv = await pgRepo.getConversation(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
@@ -1157,6 +1158,9 @@ app.get('/api/logs', async (_req, res) => {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load logs' });
   }
 });
+
+// --- Database Administration Center (Firebase admin/super_admin only; API keys rejected) ---
+app.use('/api/admin/db', createDbAdminRouter());
 
 // ==========================================
 // VITE DEV SERVER OR STATIC ASSETS
