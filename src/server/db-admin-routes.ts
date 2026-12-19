@@ -68,7 +68,11 @@ export function createDbAdminRouter(): express.Router {
 
   router.post('/migrations/plan', requirePermission('database', 'read'), async (req: AuthRequest, res) => {
     try {
-      res.json(await generateMigrationPlan(getActor(req)));
+      const selected = req.body?.selectedMigrationNames;
+      if (selected !== undefined && (!Array.isArray(selected) || selected.some((name: unknown) => typeof name !== 'string'))) {
+        return res.status(400).json({ error: 'selectedMigrationNames deve ser uma lista de nomes de migração.' });
+      }
+      res.json(await generateMigrationPlan(getActor(req), selected as string[] | undefined));
     } catch (err) {
       sendError(res, err, 'Falha ao gerar plano de migração.');
     }
@@ -84,6 +88,10 @@ export function createDbAdminRouter(): express.Router {
           backupRef: typeof body.backupRef === 'string' ? body.backupRef : undefined,
           confirmProduction: Boolean(body.confirmProduction),
           confirmDestructive: Boolean(body.confirmDestructive),
+          selectedMigrationNames: Array.isArray(body.selectedMigrationNames) &&
+            body.selectedMigrationNames.every((name: unknown) => typeof name === 'string')
+            ? body.selectedMigrationNames
+            : undefined,
         }),
       );
     } catch (err) {
