@@ -228,8 +228,8 @@ export const api = {
     });
   },
 
-  async getMessages(conversationId: string): Promise<ChatMessage[]> {
-    return apiFetch(`/api/messages/${conversationId}`);
+  async getMessages(conversationId: string, projectId = 'whatsbot'): Promise<ChatMessage[]> {
+    return apiFetch(`/api/messages/${conversationId}?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async markConversationRead(id: string): Promise<void> {

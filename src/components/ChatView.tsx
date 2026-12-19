@@ -49,6 +49,7 @@ interface ChatViewProps {
   currentUser: SystemUser;
   users: SystemUser[];
   products?: ProductItem[];
+  projectId?: string;
   realtimeTick?: number;
   initialPhone?: string | null;
   onInitialPhoneHandled?: () => void;
@@ -64,6 +65,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   currentUser,
   users,
   products = [],
+  projectId = 'whatsbot',
   realtimeTick = 0,
   initialPhone,
   onInitialPhoneHandled,
@@ -145,7 +147,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       prevMessageCountRef.current = 0;
       setErrorMessage(null);
     }
-    api.getMessages(selectedConvId).then(msgs => {
+    api.getMessages(selectedConvId, projectId).then(msgs => {
       if (!active) return;
       const shouldScroll = convChanged || msgs.length > prevMessageCountRef.current;
       prevMessageCountRef.current = msgs.length;

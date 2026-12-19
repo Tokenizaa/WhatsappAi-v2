@@ -297,7 +297,7 @@ app.use(
 // --- Product Catalog ---
 app.get('/api/catalog', async (_req, res) => {
   try {
-    res.json(await pgRepo.getProducts());
+    res.json(await pgRepo.getProducts(requestedProjectId(_req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load catalog' });
   }
@@ -353,7 +353,7 @@ app.delete('/api/catalog/:id', requirePermission('catalog', 'write'), async (req
 // --- Campaigns (Baileys) ---
 app.get('/api/campaigns', async (_req, res) => {
   try {
-    res.json(await pgRepo.getCampaigns());
+    res.json(await pgRepo.getCampaigns(requestedProjectId(_req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load campaigns' });
   }
@@ -417,7 +417,7 @@ app.post('/api/campaigns/:id/cancel', requirePermission('campaigns', 'write'), a
 // --- Conversations ---
 app.get('/api/conversations', async (req: AuthRequest, res) => {
   try {
-    const conversations = await pgRepo.getConversations();
+    const conversations = await pgRepo.getConversations(requestedProjectId(req));
     const visible = req.auth?.user
       ? conversations.filter((conversation) => canAccessAssignedRecord(req.auth!.user, conversation.assignedAgentId))
       : [];
@@ -531,9 +531,26 @@ app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'
 });
 
 // --- Contacts ---
-app.get('/api/contacts', async (_req, res) => {
+app.get('/api/projects', async (_req, res) => {
+  try { res.json(await pgRepo.getProjects()); } catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load projects' }); }
+});
+
+app.post('/api/projects', requirePermission('settings', 'write'), async (req, res) => {
   try {
-    res.json(await pgRepo.getContacts());
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Nome do projeto é obrigatório.' });
+    res.status(201).json(await pgRepo.createProject({ name, description: req.body?.description }));
+  } catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create project' }); }
+});
+
+function requestedProjectId(req: { query: Record<string, unknown> }): string {
+  const value = req.query.projectId;
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : 'whatsbot';
+}
+
+app.get('/api/contacts', async (req, res) => {
+  try {
+    res.json(await pgRepo.getContacts(requestedProjectId(req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load contacts' });
   }
@@ -554,6 +571,7 @@ app.post('/api/contacts', requirePermission('contacts', 'write'), async (req, re
       notes,
       source,
       optInStatus,
+      projectId: requestedProjectId(req),
     });
     eventBus.broadcast('contact.created', contact);
     void crmOrchestrator.dispatchWebhooks('contact.created', contact);
@@ -609,7 +627,7 @@ app.post('/api/contacts/import', requirePermission('contacts', 'write'), async (
 // --- CRM Leads ---
 app.get('/api/leads', async (req: AuthRequest, res) => {
   try {
-    const leads = await pgRepo.getLeads();
+    const leads = await pgRepo.getLeads(requestedProjectId(req));
     const visible = req.auth?.user
       ? leads.filter((lead) => canAccessAssignedRecord(req.auth!.user, lead.assignedAgentId))
       : [];
@@ -656,6 +674,7 @@ app.post('/api/leads', requirePermission('leads', 'write'), async (req: AuthRequ
       productName,
       assignedAgentId: effectiveAssignedAgentId,
       assignedAgentName: effectiveAssignedAgentName,
+      projectId: requestedProjectId(req),
     });
     eventBus.broadcast('lead.created', lead);
     void crmOrchestrator.dispatchWebhooks('lead.created', lead);
@@ -721,7 +740,7 @@ app.delete('/api/leads/:id', requirePermission('leads', 'write'), async (req: Au
 // --- Pipelines ---
 app.get('/api/pipelines', async (_req, res) => {
   try {
-    res.json(await pgRepo.getPipelines());
+    res.json(await pgRepo.getPipelines(requestedProjectId(_req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load pipelines' });
   }
@@ -730,7 +749,7 @@ app.get('/api/pipelines', async (_req, res) => {
 // --- Automations ---
 app.get('/api/automations', async (_req, res) => {
   try {
-    res.json(await pgRepo.getAutomations());
+    res.json(await pgRepo.getAutomations(requestedProjectId(_req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load automations' });
   }
@@ -818,7 +837,7 @@ app.post('/api/ai/suggest', async (req, res) => {
 // --- Webhooks ---
 app.get('/api/webhooks', async (_req, res) => {
   try {
-    res.json(await pgRepo.getWebhooks());
+    res.json(await pgRepo.getWebhooks(requestedProjectId(_req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load webhooks' });
   }

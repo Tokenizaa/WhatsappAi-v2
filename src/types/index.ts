@@ -115,7 +115,17 @@ export interface ChatMessage {
   };
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  status: 'active' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Contact {
+  projectId?: string;
   id: string;
   name: string;
   phone: string;
@@ -136,6 +146,7 @@ export interface Contact {
 }
 
 export interface Conversation {
+  projectId?: string;
   id: string;
   instanceId: string;
   contactId: string;
@@ -163,6 +174,7 @@ export interface Conversation {
 export type LeadPriority = 'low' | 'medium' | 'high';
 
 export interface Lead {
+  projectId?: string;
   id: string;
   title: string;
   contactId: string;
@@ -194,6 +206,7 @@ export interface PipelineStage {
 }
 
 export interface Pipeline {
+  projectId?: string;
   id: string;
   name: string;
   isDefault: boolean;
@@ -219,6 +232,7 @@ export type AutomationAction =
   | 'trigger_webhook';
 
 export interface AutomationRule {
+  projectId?: string;
   id: string;
   title: string;
   description: string;
@@ -243,6 +257,7 @@ export interface AutomationRule {
 }
 
 export interface ChatbotConfig {
+  projectId?: string;
   enabled: boolean;
   aiEnabled: boolean;
   aiModel: string;
@@ -266,6 +281,7 @@ export interface ChatbotConfig {
 }
 
 export interface WebhookEndpoint {
+  projectId?: string;
   id: string;
   url: string;
   description: string;
@@ -419,6 +435,7 @@ export interface AnalyticsSummary {
 // ==========================================
 
 export interface ProductItem {
+  projectId?: string;
   id: string;
   title: string;
   price: number;
@@ -432,6 +449,7 @@ export interface ProductItem {
 }
 
 export interface Campaign {
+  projectId?: string;
   id: string;
   name: string;
   message: string;

@@ -32,7 +32,8 @@ import {
   SystemLogEntry,
   SystemUser,
   ProductItem,
-  Campaign
+  Campaign,
+  Project
 } from './types';
 import { X, Smartphone, AlertCircle, Plus, AlertTriangle, RefreshCw } from 'lucide-react';
 
@@ -52,6 +53,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [commandOpen, setCommandOpen] = useState(false);
   const [targetChatPhone, setTargetChatPhone] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState('whatsbot');
   const [instances, setInstances] = useState<WhatsAppInstance[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -183,6 +186,14 @@ export default function App() {
     setDashboardAgentStatus(nextStatus);
   }, []);
 
+  useEffect(() => {
+    if (!authState.isAuthenticated) return;
+    api.getProjects().then((items) => {
+      setProjects(items);
+      if (items.length && !items.some((item) => item.id === currentProjectId)) setCurrentProjectId(items[0].id);
+    }).catch((error) => console.error('[Projects] Failed to load projects:', error));
+  }, [authState.isAuthenticated]);
+
   // Load all workspace data
   const refreshAll = useCallback(async () => {
     if (!authState.isAuthenticated) return;
@@ -205,18 +216,18 @@ export default function App() {
         prods,
         camps
       ] = await Promise.all([
-        api.getInstances(),
-        api.getConversations(),
-        api.getLeads(),
-        api.getContacts(),
-        api.getPipelines(),
-        api.getAutomations(),
+        api.getInstances(currentProjectId),
+        api.getConversations(currentProjectId),
+        api.getLeads(currentProjectId),
+        api.getContacts(currentProjectId),
+        api.getPipelines(currentProjectId),
+        api.getAutomations(currentProjectId),
         api.getWebhooks(),
         api.getAnalytics(),
         api.getLogs(),
         api.getUsers().catch(() => []),
-        api.getProducts(),
-        api.getCampaigns()
+        api.getProducts(currentProjectId),
+        api.getCampaigns(currentProjectId)
       ]);
 
       setInstances(insts);
@@ -240,7 +251,7 @@ export default function App() {
         void handleLogout();
       }
     }
-  }, [authState.isAuthenticated, handleLogout, refreshAgentData]);
+  }, [authState.isAuthenticated, currentProjectId, handleLogout, refreshAgentData]);
 
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleRefreshAll = useCallback(() => {
@@ -409,6 +420,7 @@ export default function App() {
     const prod = products.find(p => p.id === newLeadProductId);
 
     await api.createLead({
+      projectId: currentProjectId,
       title: newLeadTitle,
       value: Number(newLeadValue),
       stageId: newLeadStageId,
@@ -546,6 +558,9 @@ export default function App() {
     <Layout
       activeTab={activeTab}
       setActiveTab={setActiveTab}
+      projects={projects}
+      currentProjectId={currentProjectId}
+      onProjectChange={setCurrentProjectId}
       instances={instances}
       conversations={conversations}
       users={users}
@@ -598,6 +613,7 @@ export default function App() {
           currentUser={authState.user}
           users={users}
           products={products}
+          projectId={currentProjectId}
           realtimeTick={chatRealtimeTick}
           initialPhone={targetChatPhone}
           onInitialPhoneHandled={() => setTargetChatPhone(null)}

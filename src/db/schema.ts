@@ -257,6 +257,7 @@ export const campaigns = pgTable('campaigns', {
 export const waProviderMessages = pgTable(
   'wa_provider_messages',
   {
+    projectId: text('project_id').notNull().default('whatsbot'),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     providerMessageId: text('provider_message_id').notNull(),
@@ -277,6 +278,7 @@ export const waProviderMessages = pgTable(
 export const waAuthStates = pgTable(
   'wa_auth_states',
   {
+    projectId: text('project_id').notNull().default('whatsbot'),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     entryKey: text('entry_key').notNull(),

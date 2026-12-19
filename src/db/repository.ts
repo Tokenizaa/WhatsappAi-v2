@@ -22,6 +22,7 @@ import {
   messages,
   pipelines,
   products,
+  projects,
   systemLogs,
   waMediaFiles,
   waProviderMessages,
@@ -45,6 +46,7 @@ import type {
   MessageType,
   Pipeline,
   ProductItem,
+  Project,
   SystemLogEntry,
   SystemSettings,
   SystemUser,
@@ -145,6 +147,7 @@ function mapInstanceRow(row: typeof instances.$inferSelect): WhatsAppInstance {
 
 function mapContactRow(row: typeof contacts.$inferSelect): Contact {
   return {
+    projectId: row.projectId,
     id: row.id,
     name: row.name,
     phone: row.phone,
@@ -177,6 +180,7 @@ function mapConversationRow(row: typeof conversations.$inferSelect): Conversatio
   }
   return {
     id: row.id,
+    projectId: row.projectId,
     instanceId: row.instanceId,
     contactId: row.contactId,
     contactName: row.contactName,
@@ -230,6 +234,7 @@ function mapMessageRow(row: typeof messages.$inferSelect): ChatMessage {
 function mapLeadRow(row: typeof leads.$inferSelect): Lead {
   return {
     id: row.id,
+    projectId: row.projectId,
     title: row.title,
     contactId: row.contactId,
     contactName: row.contactName,
@@ -307,6 +312,7 @@ function mapWebhookLogRow(row: typeof webhookLogs.$inferSelect): WebhookLog {
 function mapProductRow(row: typeof products.$inferSelect): ProductItem {
   return {
     id: row.id,
+    projectId: row.projectId,
     title: row.title,
     price: row.price,
     currency: row.currency,
@@ -322,6 +328,7 @@ function mapProductRow(row: typeof products.$inferSelect): ProductItem {
 function mapCampaignRow(row: typeof campaigns.$inferSelect): Campaign {
   return {
     id: row.id,
+    projectId: row.projectId,
     name: row.name,
     message: row.message,
     instanceId: row.instanceId,
@@ -361,6 +368,19 @@ function mapSystemLogRow(row: typeof systemLogs.$inferSelect): SystemLogEntry {
 }
 
 export class PostgresRepository {
+  async getProjects(): Promise<Project[]> {
+    const rows = await db.select().from(projects).where(eq(projects.status, 'active')).orderBy(projects.name);
+    return rows.map((row) => ({ id: row.id, name: row.name, description: row.description, status: row.status as Project['status'], createdAt: row.createdAt, updatedAt: row.updatedAt }));
+  }
+
+  async createProject(data: { name: string; description?: string }): Promise<Project> {
+    const now = new Date().toISOString();
+    const id = `prj-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+    const rows = await db.insert(projects).values({ id, name: data.name.trim(), description: data.description || '', status: 'active', createdAt: now, updatedAt: now }).returning();
+    const row = rows[0];
+    return { id: row.id, name: row.name, description: row.description, status: row.status as Project['status'], createdAt: row.createdAt, updatedAt: row.updatedAt };
+  }
+
   async ping(): Promise<void> {
     try {
       await db.execute(sql`SELECT 1`);
@@ -370,18 +390,18 @@ export class PostgresRepository {
   }
 
   // --- Instances ---
-  async getInstances(): Promise<WhatsAppInstance[]> {
+  async getInstances(projectId = 'whatsbot'): Promise<WhatsAppInstance[]> {
     try {
-      const rows = await db.select().from(instances).orderBy(desc(instances.createdAt));
+      const rows = await db.select().from(instances).where(eq(instances.projectId, projectId)).orderBy(desc(instances.createdAt));
       return rows.map(mapInstanceRow);
     } catch (error) {
       wrapDbError('getInstances failed', error);
     }
   }
 
-  async getInstance(id: string): Promise<WhatsAppInstance | undefined> {
+  async getInstance(id: string, projectId?: string): Promise<WhatsAppInstance | undefined> {
     try {
-      const rows = await db.select().from(instances).where(eq(instances.id, id)).limit(1);
+      const rows = await db.select().from(instances).where(projectId ? and(eq(instances.id, id), eq(instances.projectId, projectId)) : eq(instances.id, id)).limit(1);
       return rows[0] ? mapInstanceRow(rows[0]) : undefined;
     } catch (error) {
       wrapDbError('getInstance failed', error);
@@ -390,6 +410,7 @@ export class PostgresRepository {
 
   async createInstance(params: {
     name: string;
+    projectId?: string;
     provider?: 'baileys';
     id?: string;
     phone?: string;
@@ -415,6 +436,7 @@ export class PostgresRepository {
         .insert(instances)
         .values({
           id,
+          projectId: params.projectId || 'whatsbot',
           userId: params.userId ?? null,
           name: trimmedName,
           provider: 'baileys',
@@ -493,18 +515,18 @@ export class PostgresRepository {
   }
 
   // --- Contacts ---
-  async getContacts(): Promise<Contact[]> {
+  async getContacts(projectId = 'whatsbot'): Promise<Contact[]> {
     try {
-      const rows = await db.select().from(contacts).orderBy(desc(contacts.createdAt));
+      const rows = await db.select().from(contacts).where(eq(contacts.projectId, projectId)).orderBy(desc(contacts.createdAt));
       return rows.map(mapContactRow);
     } catch (error) {
       wrapDbError('getContacts failed', error);
     }
   }
 
-  async getContact(id: string): Promise<Contact | undefined> {
+  async getContact(id: string, projectId?: string): Promise<Contact | undefined> {
     try {
-      const rows = await db.select().from(contacts).where(eq(contacts.id, id)).limit(1);
+      const rows = await db.select().from(contacts).where(projectId ? and(eq(contacts.id, id), eq(contacts.projectId, projectId)) : eq(contacts.id, id)).limit(1);
       return rows[0] ? mapContactRow(rows[0]) : undefined;
     } catch (error) {
       wrapDbError('getContact failed', error);
@@ -527,6 +549,7 @@ export class PostgresRepository {
         .insert(contacts)
         .values({
           id,
+          projectId: data.projectId || 'whatsbot',
           name: data.name,
           phone: cleanPhone,
           whatsappJid: data.whatsappJid || (data.phone.includes('@') ? data.phone : null),
@@ -648,11 +671,12 @@ export class PostgresRepository {
   }
 
   // --- Conversations ---
-  async getConversations(): Promise<Conversation[]> {
+  async getConversations(projectId = 'whatsbot'): Promise<Conversation[]> {
     try {
       const rows = await db
         .select()
         .from(conversations)
+        .where(eq(conversations.projectId, projectId))
         .orderBy(desc(conversations.lastMessageTimestamp));
       return rows.map(mapConversationRow);
     } catch (error) {
@@ -660,12 +684,12 @@ export class PostgresRepository {
     }
   }
 
-  async getConversation(id: string): Promise<Conversation | undefined> {
+  async getConversation(id: string, projectId?: string): Promise<Conversation | undefined> {
     try {
       const rows = await db
         .select()
         .from(conversations)
-        .where(eq(conversations.id, id))
+        .where(projectId ? and(eq(conversations.id, id), eq(conversations.projectId, projectId)) : eq(conversations.id, id))
         .limit(1);
       return rows[0] ? mapConversationRow(rows[0]) : undefined;
     } catch (error) {
@@ -704,6 +728,7 @@ export class PostgresRepository {
         .insert(conversations)
         .values({
           id: `conv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          projectId: contact.projectId || 'whatsbot',
           instanceId,
           contactId: contact.id,
           contactName: contact.name,
@@ -788,12 +813,12 @@ export class PostgresRepository {
   }
 
   // --- Messages ---
-  async getMessages(conversationId: string): Promise<ChatMessage[]> {
+  async getMessages(conversationId: string, projectId = 'whatsbot'): Promise<ChatMessage[]> {
     try {
       const rows = await db
         .select()
         .from(messages)
-        .where(eq(messages.conversationId, conversationId))
+        .where(and(eq(messages.conversationId, conversationId), eq(messages.projectId, projectId)))
         .orderBy(messages.timestamp);
       return rows.map(mapMessageRow);
     } catch (error) {
@@ -1143,9 +1168,9 @@ export class PostgresRepository {
   }
 
   // --- Products Catalog ---
-  async getProducts(): Promise<ProductItem[]> {
+  async getProducts(projectId = 'whatsbot'): Promise<ProductItem[]> {
     try {
-      const rows = await db.select().from(products);
+      const rows = await db.select().from(products).where(eq(products.projectId, projectId));
       return rows.map(mapProductRow);
     } catch (error) {
       wrapDbError('getProducts failed', error);
@@ -1168,6 +1193,7 @@ export class PostgresRepository {
         .insert(products)
         .values({
           id,
+          projectId: data.projectId || 'whatsbot',
           title: data.title,
           price: data.price,
           currency: data.currency || 'BRL',
@@ -1226,9 +1252,9 @@ export class PostgresRepository {
   }
 
   // --- Campaigns ---
-  async getCampaigns(): Promise<Campaign[]> {
+  async getCampaigns(projectId = 'whatsbot'): Promise<Campaign[]> {
     try {
-      const rows = await db.select().from(campaigns).orderBy(desc(campaigns.createdAt));
+      const rows = await db.select().from(campaigns).where(eq(campaigns.projectId, projectId)).orderBy(desc(campaigns.createdAt));
       return rows.map(mapCampaignRow);
     } catch (error) {
       wrapDbError('getCampaigns failed', error);
@@ -1287,6 +1313,7 @@ export class PostgresRepository {
         .insert(campaigns)
         .values({
           id,
+          projectId: campaign.projectId || 'whatsbot',
           name: campaign.name,
           message: campaign.message,
           instanceId: campaign.instanceId,
@@ -1374,18 +1401,18 @@ export class PostgresRepository {
   }
 
   // --- Leads / CRM ---
-  async getLeads(): Promise<Lead[]> {
+  async getLeads(projectId = 'whatsbot'): Promise<Lead[]> {
     try {
-      const rows = await db.select().from(leads).orderBy(desc(leads.createdAt));
+      const rows = await db.select().from(leads).where(eq(leads.projectId, projectId)).orderBy(desc(leads.createdAt));
       return rows.map(mapLeadRow);
     } catch (error) {
       wrapDbError('getLeads failed', error);
     }
   }
 
-  async getLead(id: string): Promise<Lead | undefined> {
+  async getLead(id: string, projectId?: string): Promise<Lead | undefined> {
     try {
-      const rows = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
+      const rows = await db.select().from(leads).where(projectId ? and(eq(leads.id, id), eq(leads.projectId, projectId)) : eq(leads.id, id)).limit(1);
       return rows[0] ? mapLeadRow(rows[0]) : undefined;
     } catch (error) {
       wrapDbError('getLead failed', error);
@@ -1413,6 +1440,7 @@ export class PostgresRepository {
         .insert(leads)
         .values({
           id,
+          projectId: leadData.projectId || 'whatsbot',
           title: leadData.title,
           contactId: resolvedContactId,
           contactName: leadData.contactName || 'Contato sem nome',
@@ -1516,14 +1544,15 @@ export class PostgresRepository {
   }
 
   // --- Pipelines ---
-  async getPipelines(): Promise<Pipeline[]> {
+  async getPipelines(projectId = 'whatsbot'): Promise<Pipeline[]> {
     try {
-      let rows = await db.select().from(pipelines);
+      let rows = await db.select().from(pipelines).where(eq(pipelines.projectId, projectId));
       if (rows.length === 0) {
         await db
           .insert(pipelines)
           .values({
             id: INITIAL_PIPELINE.id,
+            projectId,
             name: INITIAL_PIPELINE.name,
             isDefault: INITIAL_PIPELINE.isDefault,
             stages: INITIAL_PIPELINE.stages,
@@ -1533,6 +1562,7 @@ export class PostgresRepository {
       }
       return rows.map((row) => ({
         id: row.id,
+        projectId: row.projectId,
         name: row.name,
         isDefault: row.isDefault,
         stages: Array.isArray(row.stages) ? row.stages : [],
@@ -1543,9 +1573,9 @@ export class PostgresRepository {
   }
 
   // --- Automations ---
-  async getAutomations(): Promise<AutomationRule[]> {
+  async getAutomations(projectId = 'whatsbot'): Promise<AutomationRule[]> {
     try {
-      const rows = await db.select().from(automations);
+      const rows = await db.select().from(automations).where(eq(automations.projectId, projectId));
       return rows.map(mapAutomationRow);
     } catch (error) {
       wrapDbError('getAutomations failed', error);
@@ -1558,6 +1588,7 @@ export class PostgresRepository {
         .insert(automations)
         .values({
           id: `auto-${Date.now().toString(36)}`,
+          projectId: rule.projectId || 'whatsbot',
           title: rule.title,
           description: rule.description || '',
           isActive: rule.isActive,
@@ -1653,9 +1684,9 @@ export class PostgresRepository {
   }
 
   // --- Webhooks ---
-  async getWebhooks(): Promise<WebhookEndpoint[]> {
+  async getWebhooks(projectId = 'whatsbot'): Promise<WebhookEndpoint[]> {
     try {
-      const rows = await db.select().from(webhooks);
+      const rows = await db.select().from(webhooks).where(eq(webhooks.projectId, projectId));
       return rows.map((row) => mapWebhookRow(row, true));
     } catch (error) {
       wrapDbError('getWebhooks failed', error);

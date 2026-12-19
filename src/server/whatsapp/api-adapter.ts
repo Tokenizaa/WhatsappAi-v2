@@ -76,9 +76,10 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     };
   };
 
-  router.get('/instances', async (_req, res) => {
+  router.get('/instances', async (req, res) => {
     try {
-      const records = await db.getInstances();
+      const requestedProjectId = typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot';
+      const records = await db.getInstances(requestedProjectId);
       const merged = await Promise.all(
         records.map(async (inst) => {
           const runtime = provider.getInstanceState(inst.id);
@@ -389,12 +390,13 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.get('/messages/:conversationId', async (req: AuthRequest, res) => {
     try {
-      const conversation = await db.getConversation(req.params.conversationId);
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot';
+      const conversation = await db.getConversation(req.params.conversationId, projectId);
       if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada' });
       if (req.auth?.user && !canAccessAssignedRecord(req.auth.user, conversation.assignedAgentId)) {
         return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
       }
-      const msgs = await db.getMessages(req.params.conversationId);
+      const msgs = await db.getMessages(req.params.conversationId, projectId);
       res.json(msgs);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Falha ao buscar mensagens';

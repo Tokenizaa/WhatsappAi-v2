@@ -24,7 +24,7 @@ import {
   LogOut,
   Database,
 } from 'lucide-react';
-import { WhatsAppInstance, Conversation, SystemUser } from '../types';
+import { WhatsAppInstance, Conversation, SystemUser, Project } from '../types';
 import { SafeAvatar } from './SafeMedia';
 
 export type ActiveTab =
@@ -48,6 +48,9 @@ export type ActiveTab =
 interface LayoutProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
+  projects: Project[];
+  currentProjectId: string;
+  onProjectChange: (projectId: string) => void;
   instances: WhatsAppInstance[];
   conversations: Conversation[];
   users: SystemUser[];
@@ -77,6 +80,9 @@ interface NavGroup {
 export const Layout: React.FC<LayoutProps> = ({
   activeTab,
   setActiveTab,
+  projects,
+  currentProjectId,
+  onProjectChange,
   instances,
   conversations,
   users,
@@ -204,6 +210,12 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const renderSidebarContent = () => (
     <>
+      <div className="px-3 py-3 border-b border-zinc-800/80">
+        <label htmlFor="workspace-project" className="block text-[10px] uppercase tracking-wider text-zinc-500 font-semibold mb-1.5">Projeto ativo</label>
+        <select id="workspace-project" value={currentProjectId} onChange={(event) => onProjectChange(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500">
+          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+      </div>
       <div className="flex flex-col min-h-0 flex-1">
         {/* Brand lockup — single clean line */}
         <div className="h-14 px-4 border-b border-zinc-800/80 flex items-center justify-between shrink-0">
