@@ -65,10 +65,10 @@ export class AIService {
       return 'Entendi que você prefere falar com uma pessoa. Ainda não consigo atribuir automaticamente um atendente nesta etapa; a equipe precisa assumir a conversa pelo painel.';
     }
     if (lower.includes('olá') || lower.includes('ola') || lower.includes('oi') || lower.includes('bom dia') || lower.includes('boa tarde')) {
-      return 'Olá! Tudo bem? Sou o assistente virtual da WA Connect. Como posso te ajudar hoje com automações e atendimento via WhatsApp?';
+      return 'Olá! Tudo bem? Sou o assistente virtual deste atendimento. Como posso ajudar?';
     }
     if (lower.includes('demonstração') || lower.includes('demo') || lower.includes('apresentação')) {
-      return 'Posso explicar como funciona e encaminhar sua solicitação para a equipe. Qual aspecto você gostaria de conhecer primeiro?';
+      return 'Posso explicar as opções disponíveis neste projeto e registrar o que você precisa. Qual aspecto gostaria de conhecer primeiro?';
     }
 
     return 'Obrigado pelo contato! Não consegui identificar uma resposta segura para essa pergunta. Você pode reformular ou pedir para falar com um atendente humano.';
