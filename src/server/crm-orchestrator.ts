@@ -488,7 +488,7 @@ export class CrmOrchestrator {
     const chatbot = await this.database.getChatbotConfig(projectId);
     const activeAgentAssignment = await this.database.getActiveWhatsAppAgentAssignment(projectId, conv.id);
     // A human assignment pauses automation; a project-scoped AI agent assignment does not.
-    if (!chatbot.enabled || (conv.assignedAgentId && !activeAgentAssignment)) return;
+    if (!chatbot.enabled || (conv.assignedAgentId && conv.assignedAgentId !== activeAgentAssignment?.agentId)) return;
 
     if (!isWithinBusinessHours(chatbot.businessHours)) {
       const now = new Date();
@@ -529,6 +529,11 @@ export class CrmOrchestrator {
     }
 
     if (chatbot.aiEnabled) {
+      const customerAgents = await this.database.getWhatsAppCustomerAgents(projectId);
+      const customerAgent = resolveCustomerFacingAgent(content, customerAgents, activeAgentAssignment?.agentId);
+      if (customerAgent && activeAgentAssignment?.agentId !== customerAgent.id) {
+        await this.database.assignWhatsAppAgent({ projectId, conversationId: conv.id, agentId: customerAgent.id, agentName: customerAgent.name, channelRole: customerAgent.channelRole });
+      }
       // Ground commercial answers in the live database catalog before calling an LLM.
       // This prevents the model from inventing prices, availability or product details.
       const products = await this.database.getProducts(projectId);
@@ -543,11 +548,6 @@ export class CrmOrchestrator {
         return;
       }
 
-      const customerAgents = await this.database.getWhatsAppCustomerAgents(projectId);
-      const customerAgent = resolveCustomerFacingAgent(content, customerAgents, activeAgentAssignment?.agentId);
-      if (customerAgent && activeAgentAssignment?.agentId !== customerAgent.id) {
-        await this.database.assignWhatsAppAgent({ projectId, conversationId: conv.id, agentId: customerAgent.id, agentName: customerAgent.name, channelRole: customerAgent.channelRole });
-      }
       const history = (await this.database.getMessages(conv.id, projectId))
         .slice(-8)
         .map((m) => ({
