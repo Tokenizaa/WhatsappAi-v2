@@ -431,7 +431,9 @@ export class CrmOrchestrator {
         contact.id,
         params.content,
         !existingConversation,
-        projectId
+        projectId,
+        routing.project.name,
+        routing.project.description || ''
       ).catch((error) => {
         console.error('[CrmOrchestrator] Automation/chatbot execution failed:', error);
       });
@@ -446,7 +448,9 @@ export class CrmOrchestrator {
     contactId: string,
     content: string,
     isNewConversation: boolean,
-    projectId: string
+    projectId: string,
+    projectName: string,
+    projectDescription: string
   ): Promise<void> {
     const lower = content.toLowerCase();
     const automations = (await this.database.getAutomations(projectId)).filter((a) => a.isActive);
@@ -560,9 +564,16 @@ export class CrmOrchestrator {
           role: (m.fromMe ? 'model' : 'user') as 'user' | 'model',
           content: m.content
         }));
-      const agentPrompt = customerAgent
-        ? [chatbot.aiPrompt, 'Você está atendendo exclusivamente o projeto ' + projectId + '.', 'Agente responsável: ' + customerAgent.name + ' — ' + customerAgent.title + '.', customerAgent.instructions, customerAgent.soul, 'Use apenas informações, catálogo, políticas e histórico deste projeto. Se não souber, peça validação humana.'].filter(Boolean).join('\n\n')
-        : chatbot.aiPrompt;
+      const agentPrompt = [
+        chatbot.aiPrompt,
+        'Identidade do projeto: ' + projectName + ' (' + projectId + ').',
+        projectDescription ? 'Descrição do projeto: ' + projectDescription : '',
+        'Você atende exclusivamente este projeto. Não use, cite ou misture marcas, produtos, preços, políticas ou dados de outros projetos.',
+        customerAgent ? 'Agente responsável: ' + customerAgent.name + ' — ' + customerAgent.title + '.' : '',
+        customerAgent?.instructions,
+        customerAgent?.soul,
+        'Use apenas informações, catálogo, políticas e histórico deste projeto. Se não souber, peça validação humana.'
+      ].filter(Boolean).join('\n\n');
       const reply = await aiService.generateChatbotReply(content, history, agentPrompt);
       if (reply) {
         await this.provider
