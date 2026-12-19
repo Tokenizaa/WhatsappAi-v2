@@ -20,10 +20,11 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface WebhooksViewProps {
   webhooks: WebhookEndpoint[];
+  projectId?: string;
   onRefresh: () => void;
 }
 
-export const WebhooksView: React.FC<WebhooksViewProps> = ({ webhooks, onRefresh }) => {
+export const WebhooksView: React.FC<WebhooksViewProps> = ({ webhooks, projectId = 'whatsbot', onRefresh }) => {
   const [logs, setLogs] = useState<WebhookLog[]>([]);
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [url, setUrl] = useState('');
@@ -58,6 +59,7 @@ export const WebhooksView: React.FC<WebhooksViewProps> = ({ webhooks, onRefresh 
     if (!url) return;
 
     await api.createWebhook({
+      projectId,
       url,
       description,
       events: selectedEvents.length ? selectedEvents : ['*'],

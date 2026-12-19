@@ -21,12 +21,14 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface CatalogViewProps {
   products: ProductItem[];
+  projectId?: string;
   onOpenChatWithProduct?: (prod: ProductItem) => void;
   onRefresh: () => void;
 }
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
   products,
+  projectId = 'whatsbot',
   onOpenChatWithProduct,
   onRefresh
 }) => {
@@ -63,6 +65,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       });
     } else {
       await api.createProduct({
+        projectId,
         title,
         price: Number(price),
         currency: 'BRL',

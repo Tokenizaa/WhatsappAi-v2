@@ -1436,7 +1436,7 @@ export class PostgresRepository {
         const existingContact = await db
           .select({ id: contacts.id })
           .from(contacts)
-          .where(eq(contacts.phone, cleanPhone))
+          .where(and(eq(contacts.phone, cleanPhone), eq(contacts.projectId, leadData.projectId || 'whatsbot')))
           .limit(1);
         resolvedContactId = existingContact[0]?.id || `lead-contact-${id}`;
       }
@@ -1551,19 +1551,20 @@ export class PostgresRepository {
   // --- Pipelines ---
   async getPipelines(projectId = 'whatsbot'): Promise<Pipeline[]> {
     try {
+      const projectPipelineId = projectId === 'whatsbot' ? INITIAL_PIPELINE.id : `pipeline-${projectId}-default`;
       let rows = await db.select().from(pipelines).where(eq(pipelines.projectId, projectId));
       if (rows.length === 0) {
         await db
           .insert(pipelines)
           .values({
-            id: INITIAL_PIPELINE.id,
+            id: projectPipelineId,
             projectId,
             name: INITIAL_PIPELINE.name,
             isDefault: INITIAL_PIPELINE.isDefault,
             stages: INITIAL_PIPELINE.stages,
           })
           .onConflictDoNothing();
-        rows = await db.select().from(pipelines);
+        rows = await db.select().from(pipelines).where(eq(pipelines.projectId, projectId));
       }
       return rows.map((row) => ({
         id: row.id,
@@ -1650,12 +1651,12 @@ export class PostgresRepository {
   }
 
   // --- Chatbot ---
-  async getChatbotConfig(): Promise<ChatbotConfig> {
+  async getChatbotConfig(projectId = 'whatsbot'): Promise<ChatbotConfig> {
     try {
       const rows = await db
         .select()
         .from(chatbotConfigs)
-        .where(eq(chatbotConfigs.id, 'default'))
+        .where(eq(chatbotConfigs.id, projectId === 'whatsbot' ? 'default' : `${projectId}:default`))
         .limit(1);
       return rows[0]?.config || DEFAULT_CHATBOT_CONFIG;
     } catch (error) {
@@ -1663,21 +1664,23 @@ export class PostgresRepository {
     }
   }
 
-  async updateChatbotConfig(updates: Partial<ChatbotConfig>): Promise<ChatbotConfig> {
+  async updateChatbotConfig(updates: Partial<ChatbotConfig>, projectId = 'whatsbot'): Promise<ChatbotConfig> {
     try {
-      const current = await this.getChatbotConfig();
+      const current = await this.getChatbotConfig(projectId);
       const merged: ChatbotConfig = { ...current, ...updates };
       const now = new Date().toISOString();
       await db
         .insert(chatbotConfigs)
         .values({
-          id: 'default',
+          id: projectId === 'whatsbot' ? 'default' : `${projectId}:default`,
+          projectId,
           config: merged,
           updatedAt: now,
         })
         .onConflictDoUpdate({
           target: chatbotConfigs.id,
           set: {
+            projectId,
             config: merged,
             updatedAt: now,
           },

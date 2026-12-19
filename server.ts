@@ -310,6 +310,7 @@ app.post('/api/catalog', requirePermission('catalog', 'write'), async (req, res)
       return res.status(400).json({ error: 'Título e preço são obrigatórios' });
     }
     const prod = await pgRepo.createProduct({
+      projectId: requestedProjectId(req),
       title,
       price: Number(price),
       currency: 'BRL',
@@ -365,11 +366,12 @@ app.post('/api/campaigns', requirePermission('campaigns', 'write'), async (req, 
     if (!name || !message || !instanceId) {
       return res.status(400).json({ error: 'Nome, mensagem e instanceId são obrigatórios' });
     }
-    const inst = await pgRepo.getInstance(instanceId);
+    const projectId = requestedProjectId(req);
+    const inst = await pgRepo.getInstance(instanceId, projectId);
     if (!inst) return res.status(404).json({ error: 'Instância não encontrada' });
 
     const tags = Array.isArray(targetTags) ? targetTags : [];
-    const allContacts = await pgRepo.getContacts();
+    const allContacts = await pgRepo.getContacts(projectId);
     const eligibleContacts = allContacts.filter(
       (c) =>
         c.optInStatus === 'OPT_IN' &&
@@ -377,6 +379,7 @@ app.post('/api/campaigns', requirePermission('campaigns', 'write'), async (req, 
     );
 
     const camp = await pgRepo.createCampaign({
+      projectId,
       name,
       message,
       instanceId,
@@ -772,6 +775,7 @@ app.post('/api/automations', requirePermission('automations', 'write'), async (r
       return res.status(400).json({ error: 'As ações devem ser válidas: enviar mensagem, adicionar tag ou disparar webhook.' });
     }
     const rule = await pgRepo.createAutomation({
+      projectId: requestedProjectId(req),
       title,
       description: description || '',
       trigger,
@@ -806,9 +810,9 @@ app.delete('/api/automations/:id', requirePermission('automations', 'write'), as
 });
 
 // --- Chatbot ---
-app.get('/api/chatbot', async (_req, res) => {
+app.get('/api/chatbot', async (req, res) => {
   try {
-    res.json(await pgRepo.getChatbotConfig());
+    res.json(await pgRepo.getChatbotConfig(requestedProjectId(req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load chatbot config' });
   }
@@ -816,7 +820,7 @@ app.get('/api/chatbot', async (_req, res) => {
 
 app.put('/api/chatbot', requirePermission('chatbot', 'write'), async (req, res) => {
   try {
-    const updated = await pgRepo.updateChatbotConfig(req.body);
+    const updated = await pgRepo.updateChatbotConfig(req.body, requestedProjectId(req));
     res.json(updated);
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update chatbot config' });
@@ -853,6 +857,7 @@ app.post('/api/webhooks', requirePermission('webhooks', 'write'), async (req, re
       return res.status(400).json({ error: err.message || 'URL de webhook inválida' });
     }
     const wh = await pgRepo.createWebhook({
+      projectId: requestedProjectId(req),
       url,
       description: description || '',
       events: events || ['*'],

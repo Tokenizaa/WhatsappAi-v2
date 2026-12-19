@@ -17,17 +17,18 @@ import { ChatbotConfig } from '../types';
 import { api } from '../services/api';
 
 interface ChatbotViewProps {
+  projectId?: string;
   onRefresh: () => void;
 }
 
-export const ChatbotView: React.FC<ChatbotViewProps> = ({ onRefresh }) => {
+export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot', onRefresh }) => {
   const [config, setConfig] = useState<ChatbotConfig | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   useEffect(() => {
-    api.getChatbot().then(cfg => setConfig(cfg));
-  }, []);
+    api.getChatbot(projectId).then(cfg => setConfig(cfg));
+  }, [projectId]);
 
   if (!config) {
     return <div className="p-8 text-center text-xs text-gray-500">Carregando configurações do Chatbot...</div>;
@@ -36,7 +37,7 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ onRefresh }) => {
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      await api.updateChatbot(config);
+      await api.updateChatbot(config, projectId);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
       onRefresh();

@@ -23,12 +23,14 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface AutomationsViewProps {
   automations: AutomationRule[];
+  projectId?: string;
   pipeline: Pipeline;
   onRefresh: () => void;
 }
 
 export const AutomationsView: React.FC<AutomationsViewProps> = ({
   automations,
+  projectId = 'whatsbot',
   pipeline,
   onRefresh
 }) => {
@@ -70,6 +72,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     }
 
     await api.createAutomation({
+      projectId,
       title,
       description,
       trigger,

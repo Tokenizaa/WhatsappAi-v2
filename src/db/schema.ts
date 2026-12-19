@@ -301,7 +301,7 @@ export const waAuthStates = pgTable(
   'wa_auth_states',
   {
     projectId: text('project_id').notNull().default('whatsbot'),
-    projectId: text('project_id').notNull().default('whatsbot'),
+
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     entryKey: text('entry_key').notNull(),

@@ -222,7 +222,7 @@ export default function App() {
         api.getContacts(currentProjectId),
         api.getPipelines(currentProjectId),
         api.getAutomations(currentProjectId),
-        api.getWebhooks(currentProjectId)
+        api.getWebhooks(currentProjectId),
         api.getAnalytics(),
         api.getLogs(),
         api.getUsers().catch(() => []),
@@ -252,6 +252,12 @@ export default function App() {
       }
     }
   }, [authState.isAuthenticated, currentProjectId, handleLogout, refreshAgentData]);
+
+  const handleCreateProject = useCallback(async (name: string) => {
+    const project = await api.createProject({ name });
+    setProjects((current) => [...current, project].sort((left, right) => left.name.localeCompare(right.name)));
+    setCurrentProjectId(project.id);
+  }, []);
 
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleRefreshAll = useCallback(() => {
@@ -561,6 +567,7 @@ export default function App() {
       projects={projects}
       currentProjectId={currentProjectId}
       onProjectChange={setCurrentProjectId}
+      onCreateProject={(name) => void handleCreateProject(name)}
       instances={instances}
       conversations={conversations}
       users={users}
@@ -653,6 +660,7 @@ export default function App() {
       {activeTab === 'automations' && (
         <AutomationsView
           automations={automations}
+          projectId={currentProjectId}
           pipeline={currentPipeline}
           onRefresh={refreshAll}
         />
@@ -660,6 +668,7 @@ export default function App() {
 
       {activeTab === 'chatbot' && (
         <ChatbotView
+          projectId={currentProjectId}
           onRefresh={refreshAll}
         />
       )}
@@ -667,6 +676,7 @@ export default function App() {
       {activeTab === 'webhooks' && (
         <WebhooksView
           webhooks={webhooks}
+          projectId={currentProjectId}
           onRefresh={refreshAll}
         />
       )}
@@ -703,6 +713,7 @@ export default function App() {
       {activeTab === 'catalog' && (
         <CatalogView
           products={products}
+          projectId={currentProjectId}
           onRefresh={refreshAll}
         />
       )}
@@ -712,6 +723,7 @@ export default function App() {
           campaigns={campaigns}
           instances={instances}
           pipeline={currentPipeline}
+          projectId={currentProjectId}
           onRefresh={refreshAll}
         />
       )}

@@ -15,6 +15,7 @@ import { api } from '../services/api';
 
 interface CampaignsViewProps {
   campaigns: Campaign[];
+  projectId?: string;
   instances: WhatsAppInstance[];
   pipeline: Pipeline;
   onRefresh: () => void;
@@ -22,6 +23,7 @@ interface CampaignsViewProps {
 
 export const CampaignsView: React.FC<CampaignsViewProps> = ({
   campaigns,
+  projectId = 'whatsbot',
   instances,
   pipeline,
   onRefresh
@@ -68,6 +70,7 @@ export const CampaignsView: React.FC<CampaignsViewProps> = ({
       ).length;
 
       await api.createCampaign({
+        projectId,
         name: name.trim(),
         message: message.trim(),
         instanceId,

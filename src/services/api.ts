@@ -398,14 +398,14 @@ export const api = {
   },
 
   // --- Chatbot & AI ---
-  async getChatbot(): Promise<ChatbotConfig> {
-    return apiFetch('/api/chatbot');
+  async getChatbot(projectId = 'whatsbot'): Promise<ChatbotConfig> {
+    return apiFetch(`/api/chatbot?projectId=${encodeURIComponent(projectId)}`);
   },
 
-  async updateChatbot(config: Partial<ChatbotConfig>): Promise<ChatbotConfig> {
-    return apiFetch('/api/chatbot', {
+  async updateChatbot(config: Partial<ChatbotConfig>, projectId = 'whatsbot'): Promise<ChatbotConfig> {
+    return apiFetch(`/api/chatbot?projectId=${encodeURIComponent(projectId)}`, {
       method: 'PUT',
-      body: JSON.stringify(config)
+      body: JSON.stringify({ ...config, projectId })
     });
   },
 
