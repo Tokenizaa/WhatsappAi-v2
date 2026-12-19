@@ -710,7 +710,7 @@ export class PostgresRepository {
       const rows = await db
         .select()
         .from(conversations)
-        .where(eq(conversations.instanceId, instanceId));
+        .where(and(eq(conversations.instanceId, instanceId), eq(conversations.projectId, contact.projectId || 'whatsbot')));
 
       const found = rows.find(
         (c) =>
@@ -802,13 +802,14 @@ export class PostgresRepository {
   async findConversationByTarget(
     instanceId: string,
     target: string,
+    projectId?: string,
   ): Promise<Conversation | undefined> {
     try {
       const normalizedDigits = target.replace(/\D/g, '');
       const rows = await db
         .select()
         .from(conversations)
-        .where(eq(conversations.instanceId, instanceId));
+        .where(projectId ? and(eq(conversations.instanceId, instanceId), eq(conversations.projectId, projectId)) : eq(conversations.instanceId, instanceId));
       const found = rows.find(
         (c) =>
           c.whatsappJid === target ||
@@ -821,6 +822,27 @@ export class PostgresRepository {
     }
   }
 
+  /** Return a context only when exactly one active project conversation exists for this sender. */
+  async findConversationProjectByTarget(instanceId: string, target: string): Promise<string | null> {
+    try {
+      const normalizedDigits = target.replace(/\D/g, '');
+      const rows = await db.select({ projectId: conversations.projectId, status: conversations.status })
+        .from(conversations)
+        .where(and(
+          eq(conversations.instanceId, instanceId),
+          eq(conversations.isArchived, false),
+          or(
+            eq(conversations.whatsappJid, target),
+            eq(conversations.contactPhone, target),
+            ...(normalizedDigits ? [eq(conversations.contactPhone, normalizedDigits)] : [])
+          )
+        ));
+      const activeProjectIds = Array.from(new Set(rows.filter((row) => row.status === 'open').map((row) => row.projectId)));
+      return activeProjectIds.length === 1 ? activeProjectIds[0] : null;
+    } catch (error) {
+      wrapDbError('findConversationProjectByTarget failed', error);
+    }
+  }
   // --- Messages ---
   async getMessages(conversationId: string, projectId = 'whatsbot'): Promise<ChatMessage[]> {
     try {

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { ChatMessage, Conversation, MessageType, WhatsAppInstance } from '../types/index.ts';
 import { buildCatalogAssistantReply } from './catalog-assistant.ts';
+import { buildProjectSelectionMessage, resolveInboundProject } from './whatsapp/project-router.ts';
 import { aiService } from './ai-service.ts';
 import { pgRepo, type PostgresRepository } from '../db/repository.ts';
 import { validatePublicHttpUrl } from './webhook-security.ts';
@@ -313,7 +314,7 @@ export class CrmOrchestrator {
     }
   }
 
-  async onInboundMessage(inbound: WhatsAppInboundMessageEvent): Promise<ChatMessage> {
+  async onInboundMessage(inbound: WhatsAppInboundMessageEvent): Promise<ChatMessage | null> {
     return this.handleIncomingConversationMessage({
       instanceId: inbound.instanceId,
       providerMessageId: inbound.providerMessageId,
@@ -341,8 +342,22 @@ export class CrmOrchestrator {
     mediaUrl?: string;
     fileName?: string;
     timestamp?: string;
-  }): Promise<ChatMessage> {
+  }): Promise<ChatMessage | null> {
+    const projects = await this.database.getProjects();
+    const activeContextProjectId = await this.database.findConversationProjectByTarget(params.instanceId, params.chatJid);
+    const routing = resolveInboundProject({ message: params.content, projects, activeProjectId: activeContextProjectId });
+    if (!routing.project) {
+      const clarification = routing.reason === 'ambiguous'
+        ? 'Identifiquei mais de um projeto possível.\n' + buildProjectSelectionMessage(routing.candidates)
+        : buildProjectSelectionMessage(projects);
+      await this.provider.sendMessage({ instanceId: params.instanceId, to: params.chatJid, type: 'text', text: clarification }).catch((error) => {
+        console.error('[CrmOrchestrator] Failed to request project clarification:', error);
+      });
+      return null;
+    }
+    const projectId = routing.project.id;
     const contact = await this.database.findOrCreateContactByIdentity({
+      projectId,
       instanceId: params.instanceId,
       chatJid: params.chatJid,
       senderPhone: params.senderPhone,
@@ -352,7 +367,8 @@ export class CrmOrchestrator {
 
     const existingConversation = await this.database.findConversationByTarget(
       params.instanceId,
-      params.chatJid
+      params.chatJid,
+      projectId
     );
     const conv = await this.database.createOrGetConversation(params.instanceId, contact);
     if (!existingConversation) {
@@ -364,6 +380,7 @@ export class CrmOrchestrator {
     }
 
     const saved = await this.database.addMessage({
+      projectId,
       conversationId: conv.id,
       instanceId: params.instanceId,
       fromMe: false,
@@ -395,7 +412,8 @@ export class CrmOrchestrator {
         conv,
         contact.id,
         params.content,
-        !existingConversation
+        !existingConversation,
+        projectId
       ).catch((error) => {
         console.error('[CrmOrchestrator] Automation/chatbot execution failed:', error);
       });
@@ -409,10 +427,11 @@ export class CrmOrchestrator {
     conv: Conversation,
     contactId: string,
     content: string,
-    isNewConversation: boolean
+    isNewConversation: boolean,
+    projectId: string
   ): Promise<void> {
     const lower = content.toLowerCase();
-    const automations = (await this.database.getAutomations()).filter((a) => a.isActive);
+    const automations = (await this.database.getAutomations(projectId)).filter((a) => a.isActive);
 
     for (const rule of automations) {
       let matched = false;
@@ -427,13 +446,13 @@ export class CrmOrchestrator {
       await this.database.updateAutomation(rule.id, {
         executionCount: rule.executionCount + 1,
         lastExecutedAt: new Date().toISOString()
-      });
+      }, projectId);
 
       for (const action of rule.actions) {
         if (action.type === 'add_tag' && action.config.tag) {
-          const contact = await this.database.getContact(contactId);
+          const contact = await this.database.getContact(contactId, projectId);
           if (contact && !contact.tags.includes(action.config.tag)) {
-            await this.database.updateContact(contact.id, { tags: [...contact.tags, action.config.tag] });
+            await this.database.updateContact(contact.id, { tags: [...contact.tags, action.config.tag] }, projectId);
           }
         } else if (action.type === 'send_message' && action.config.message) {
           await this.provider
@@ -454,7 +473,7 @@ export class CrmOrchestrator {
       }
     }
 
-    const chatbot = await this.database.getChatbotConfig();
+    const chatbot = await this.database.getChatbotConfig(projectId);
     // Once a human operator owns the conversation, automatic chatbot replies must pause.
     if (!chatbot.enabled || conv.assignedAgentId) return;
 
@@ -469,7 +488,7 @@ export class CrmOrchestrator {
           type: 'text',
           text: chatbot.outOfOfficeMessage.trim()
         });
-        await this.database.updateConversation(conv.id, { lastOutOfOfficeAt: now.toISOString() });
+        await this.database.updateConversation(conv.id, { lastOutOfOfficeAt: now.toISOString() }, projectId);
       }
       return;
     }
@@ -499,7 +518,7 @@ export class CrmOrchestrator {
     if (chatbot.aiEnabled) {
       // Ground commercial answers in the live database catalog before calling an LLM.
       // This prevents the model from inventing prices, availability or product details.
-      const products = await this.database.getProducts();
+      const products = await this.database.getProducts(projectId);
       const catalogReply = buildCatalogAssistantReply(content, products);
       if (catalogReply) {
         await this.provider.sendMessage({
@@ -511,7 +530,7 @@ export class CrmOrchestrator {
         return;
       }
 
-      const history = (await this.database.getMessages(conv.id))
+      const history = (await this.database.getMessages(conv.id, projectId))
         .slice(-8)
         .map((m) => ({
           role: (m.fromMe ? 'model' : 'user') as 'user' | 'model',
