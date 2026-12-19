@@ -420,19 +420,26 @@ export function selectPendingMigrationPrefix<T extends { name: string }>(
   if (requestedNames === undefined) return pending;
 
   const names = requestedNames.map((name) => String(name).trim());
+  const selectionError = (message: string) => {
+    const error = new Error(message) as Error & { statusCode?: number; code?: string };
+    error.statusCode = 400;
+    error.code = 'INVALID_MIGRATION_SELECTION';
+    return error;
+  };
+
   if (names.length === 0) {
-    throw new Error('Selecione ao menos uma migração pendente.');
+    throw selectionError('Selecione ao menos uma migração pendente.');
   }
   if (names.some((name) => !name) || new Set(names).size !== names.length) {
-    throw new Error('A seleção de migrações contém nomes vazios ou duplicados.');
+    throw selectionError('A seleção de migrações contém nomes vazios ou duplicados.');
   }
   if (names.length > pending.length) {
-    throw new Error('A seleção contém migrações que não estão pendentes.');
+    throw selectionError('A seleção contém migrações que não estão pendentes.');
   }
 
   const requiredPrefix = pending.slice(0, names.length).map((migration) => migration.name);
   if (requiredPrefix.some((name, index) => name !== names[index])) {
-    throw new Error(
+    throw selectionError(
       'Seleção fora de ordem: inclua todas as migrações pendentes anteriores à última selecionada.',
     );
   }
