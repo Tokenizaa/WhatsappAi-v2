@@ -176,6 +176,7 @@ export const api = {
 
   // --- Messages (Baileys) ---
   async sendMessage(params: {
+    conversationId: string;
     instanceId: string;
     to: string;
     text: string;
@@ -190,6 +191,7 @@ export const api = {
   },
 
   async sendProduct(params: {
+    conversationId: string;
     instanceId: string;
     to: string;
     productId: string;
@@ -201,6 +203,7 @@ export const api = {
   },
 
   async sendInteractive(params: {
+    conversationId: string;
     instanceId: string;
     to: string;
     interactiveData: ChatMessage['interactiveData'];
