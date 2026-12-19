@@ -27,6 +27,7 @@ import {
 } from './agent-runtime.ts';
 
 const PROJECT_ID = 'whatsbot';
+const RUN_DB_INTEGRATION_TESTS = process.env.RUN_DB_INTEGRATION_TESTS === 'true';
 const createdMissionIds: string[] = [];
 const createdMemoryIds: string[] = [];
 
@@ -95,10 +96,15 @@ async function callAndLog(
 }
 
 before(async () => {
+  if (!RUN_DB_INTEGRATION_TESTS) return;
+  const required = ['SQL_HOST', 'SQL_USER', 'SQL_PASSWORD', 'SQL_DB_NAME'];
+  const missing = required.filter((key) => !process.env[key]);
+  if (missing.length) throw new Error(`RUN_DB_INTEGRATION_TESTS=true requires: ${missing.join(', ')}`);
   await seedAgentDocsAndSkills(pool, PROJECT_ID);
 });
 
 after(async () => {
+  if (!RUN_DB_INTEGRATION_TESTS) return;
   for (const id of createdMissionIds) {
     await cleanupMission(id).catch(() => undefined);
   }
@@ -157,7 +163,7 @@ test('unit: task dependency cycle detection and status/cost/backoff helpers', ()
 // INTEGRATION TESTS — Scenarios A–G against Cloud SQL
 // ======================================================
 
-test('Scenario A: autonomous CEO -> CTO -> Backend & Frontend -> CTO -> CEO -> Founder cascade', async () => {
+test('Scenario A: autonomous CEO -> CTO -> Backend & Frontend -> CTO -> CEO -> Founder cascade', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const missionId = await createRootMission('[TEST-A] Arquitetura de webhook resiliente', 'wb-ceo');
   const visited: string[] = [];
 
@@ -275,7 +281,7 @@ test('Scenario A: autonomous CEO -> CTO -> Backend & Frontend -> CTO -> CEO -> F
   assert.equal(tree.roots[0].children[0].children.every((c: any) => c.status === 'done'), true);
 });
 
-test('Scenario B: autonomous CEO -> CMO -> Content & Growth -> CMO -> CEO cascade', async () => {
+test('Scenario B: autonomous CEO -> CMO -> Content & Growth -> CMO -> CEO cascade', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const missionId = await createRootMission('[TEST-B] Campanha de reativação Q1', 'wb-ceo');
   const visited: string[] = [];
 
@@ -330,7 +336,7 @@ test('Scenario B: autonomous CEO -> CMO -> Content & Growth -> CMO -> CEO cascad
   assert.equal(tree?.roots[0].status, 'review');
 });
 
-test('Scenario C: specialist blocker escalates to Director -> CEO -> Founder approval', async () => {
+test('Scenario C: specialist blocker escalates to Director -> CEO -> Founder approval', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const missionId = await createRootMission('[TEST-C] Integração ERP bloqueada', 'wb-cto');
   const stepLog: string[] = [];
 
@@ -380,7 +386,7 @@ test('Scenario C: specialist blocker escalates to Director -> CEO -> Founder app
   assert.equal(tree?.roots[0].children[0].escalation_level, 'manager');
 });
 
-test('Scenario D: manager requests changes triggering automatic rework and versioned deliverable v2', async () => {
+test('Scenario D: manager requests changes triggering automatic rework and versioned deliverable v2', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const missionId = await createRootMission('[TEST-D] Revisão e retrabalho automático', 'wb-cto');
   let backendRuns = 0;
 
@@ -441,7 +447,7 @@ test('Scenario D: manager requests changes triggering automatic rework and versi
   assert.equal(child.deliverables[0].status, 'approved');
 });
 
-test('Scenario E: heartbeat recovers stale running run and retries cleanly without duplicate tasks', async () => {
+test('Scenario E: heartbeat recovers stale running run and retries cleanly without duplicate tasks', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const missionId = await createRootMission('[TEST-E] Recuperação de execução travada', 'wb-qa');
   const staleRunId = `run-stale-${crypto.randomUUID()}`;
   await pool.query(
@@ -481,7 +487,7 @@ test('Scenario E: heartbeat recovers stale running run and retries cleanly witho
   assert.equal(delivQ.rowCount, 1);
 });
 
-test('Scenario F: governance blocks paused target, specialist delegation, and hierarchy skip', async () => {
+test('Scenario F: governance blocks paused target, specialist delegation, and hierarchy skip', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   const ceoMissionId = await createRootMission('[TEST-F-CEO] Teste de governança CEO', 'wb-ceo');
   const specMissionId = await createRootMission('[TEST-F-SPEC] Teste de governança especialista', 'wb-backend');
 
@@ -552,7 +558,7 @@ test('Scenario F: governance blocks paused target, specialist delegation, and hi
   assert.equal(pausedCode, 'TARGET_INACTIVE');
 });
 
-test('Scenario G: persistent docs, on-demand skill loading, and cross-run memory persistence', async () => {
+test('Scenario G: persistent docs, on-demand skill loading, and cross-run memory persistence', { skip: !RUN_DB_INTEGRATION_TESTS }, async () => {
   // Verify all 20 agents have all 4 documents (80 rows)
   const docsQ = await pool.query<{ cnt: number }>(
     `SELECT count(*)::int AS cnt FROM public.whatsbot_agent_documents WHERE project_id = $1`,

@@ -52,7 +52,7 @@ export const WebhooksView: React.FC<WebhooksViewProps> = ({ webhooks, projectId 
 
   useEffect(() => {
     api.getWebhookLogs(projectId).then(data => setLogs(data));
-  }, []);
+  }, [projectId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
