@@ -69,10 +69,10 @@ export function createDbAdminRouter(): express.Router {
   router.post('/migrations/plan', requirePermission('database', 'read'), async (req: AuthRequest, res) => {
     try {
       const selected = req.body?.selectedMigrationNames;
-      if (selected !== undefined && (!Array.isArray(selected) || selected.some((name: unknown) => typeof name !== 'string'))) {
-        return res.status(400).json({ error: 'selectedMigrationNames deve ser uma lista de nomes de migração.' });
+      if (!Array.isArray(selected) || selected.length === 0 || selected.some((name: unknown) => typeof name !== 'string')) {
+        return res.status(400).json({ error: 'Selecione ao menos uma migração e envie selectedMigrationNames como lista de nomes.' });
       }
-      res.json(await generateMigrationPlan(getActor(req), selected as string[] | undefined));
+      res.json(await generateMigrationPlan(getActor(req), selected as string[]));
     } catch (err) {
       sendError(res, err, 'Falha ao gerar plano de migração.');
     }
@@ -81,6 +81,10 @@ export function createDbAdminRouter(): express.Router {
   router.post('/migrations/apply', requirePermission('database', 'admin'), async (req: AuthRequest, res) => {
     try {
       const body = req.body || {};
+      if (!Array.isArray(body.selectedMigrationNames) || body.selectedMigrationNames.length === 0 ||
+          body.selectedMigrationNames.some((name: unknown) => typeof name !== 'string')) {
+        return res.status(400).json({ error: 'Selecione ao menos uma migração e envie selectedMigrationNames como lista de nomes.' });
+      }
       res.json(
         await applyPendingMigrations({
           actor: getActor(req),
@@ -88,10 +92,7 @@ export function createDbAdminRouter(): express.Router {
           backupRef: typeof body.backupRef === 'string' ? body.backupRef : undefined,
           confirmProduction: Boolean(body.confirmProduction),
           confirmDestructive: Boolean(body.confirmDestructive),
-          selectedMigrationNames: Array.isArray(body.selectedMigrationNames) &&
-            body.selectedMigrationNames.every((name: unknown) => typeof name === 'string')
-            ? body.selectedMigrationNames
-            : undefined,
+          selectedMigrationNames: body.selectedMigrationNames as string[],
         }),
       );
     } catch (err) {
