@@ -380,7 +380,6 @@ export class CrmOrchestrator {
     }
 
     const saved = await this.database.addMessage({
-      projectId,
       conversationId: conv.id,
       instanceId: params.instanceId,
       fromMe: false,
