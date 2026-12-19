@@ -925,9 +925,9 @@ app.get('/api/webhooks/logs', async (_req, res) => {
 app.use('/api', createAgentRouter(pool, 'whatsbot'));
 
 // --- Analytics ---
-app.get('/api/analytics', async (_req, res) => {
+app.get('/api/analytics', async (req, res) => {
   try {
-    res.json(await pgRepo.getAnalyticsSummary());
+    res.json(await pgRepo.getAnalyticsSummary(requestedProjectId(req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load analytics' });
   }

@@ -499,8 +499,8 @@ export const api = {
   },
 
   // --- Analytics & Logs ---
-  async getAnalytics(): Promise<AnalyticsSummary> {
-    return apiFetch('/api/analytics');
+  async getAnalytics(projectId = 'whatsbot'): Promise<AnalyticsSummary> {
+    return apiFetch(`/api/analytics?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async getLogs(): Promise<SystemLogEntry[]> {

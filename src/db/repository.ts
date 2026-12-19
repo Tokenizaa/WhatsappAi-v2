@@ -422,7 +422,7 @@ export class PostgresRepository {
         throw new DomainValidationError('Nome da instância deve ter pelo menos 2 caracteres.');
       }
 
-      const existingRows = await db.select().from(instances);
+      const existingRows = await db.select().from(instances).where(eq(instances.projectId, params.projectId || 'whatsbot'));
       const duplicate = existingRows.find(
         (i) => i.name.toLowerCase() === trimmedName.toLowerCase(),
       );
@@ -1994,16 +1994,16 @@ export class PostgresRepository {
   }
 
   // --- Analytics ---
-  async getAnalyticsSummary(): Promise<AnalyticsSummary> {
+  async getAnalyticsSummary(projectId = 'whatsbot'): Promise<AnalyticsSummary> {
     try {
       const [allMessages, allConversations, allLeads, allContacts, allInstances, allPipelines, allUsers] =
         await Promise.all([
-          db.select().from(messages),
-          this.getConversations(),
-          this.getLeads(),
-          this.getContacts(),
-          this.getInstances(),
-          this.getPipelines(),
+          db.select().from(messages).where(eq(messages.projectId, projectId)),
+          this.getConversations(projectId),
+          this.getLeads(projectId),
+          this.getContacts(projectId),
+          this.getInstances(projectId),
+          this.getPipelines(projectId),
           this.getUsers(),
         ]);
 
