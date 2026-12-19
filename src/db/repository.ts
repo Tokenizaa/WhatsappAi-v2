@@ -2003,7 +2003,6 @@ export class PostgresRepository {
       const openConversations = allConversations.filter((c) => c.status === 'open').length;
       const closedConversations = allConversations.filter((c) => c.status === 'closed').length;
       const totalLeads = allLeads.length;
-      const totalPipelineValue = allLeads.reduce((acc, lead) => acc + (lead.value || 0), 0);
       const totalContacts = allContacts.length;
       const connectedInstances = allInstances.filter((i) => i.status === 'connected').length;
 
@@ -2011,6 +2010,12 @@ export class PostgresRepository {
       const convertedStageIds = stages
         .filter((stage) => /ganh|fechad|conclu/i.test(stage.title))
         .map((stage) => stage.id);
+      const lostStageIds = stages
+        .filter((stage) => /perdid|lost|cancelad/i.test(stage.title))
+        .map((stage) => stage.id);
+      const closedLeadStageIds = new Set([...convertedStageIds, ...lostStageIds]);
+      const activeLeads = allLeads.filter((lead) => !closedLeadStageIds.has(lead.stageId));
+      const totalPipelineValue = activeLeads.reduce((acc, lead) => acc + (lead.value || 0), 0);
       const convertedLeads = allLeads.filter((lead) =>
         convertedStageIds.includes(lead.stageId),
       ).length;
@@ -2133,6 +2138,7 @@ export class PostgresRepository {
         openConversations,
         closedConversations,
         totalLeads,
+        activeLeads: activeLeads.length,
         convertedLeads,
         totalPipelineValue,
         totalContacts,
