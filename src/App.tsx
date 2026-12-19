@@ -68,6 +68,9 @@ export default function App() {
   const [dashboardAgentTasks, setDashboardAgentTasks] = useState<any[]>([]);
   const [dashboardAgentApprovals, setDashboardAgentApprovals] = useState<any[]>([]);
   const [dashboardAgentRuns, setDashboardAgentRuns] = useState<any[]>([]);
+  const [dashboardAgentStatus, setDashboardAgentStatus] = useState<Record<string, { status: 'loading' | 'success' | 'error'; error?: string }>>({
+    agents: { status: 'loading' }, tasks: { status: 'loading' }, approvals: { status: 'loading' }, runs: { status: 'loading' },
+  });
   const [dataError, setDataError] = useState<string | null>(null);
 
   // Global Modals
@@ -154,6 +157,32 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  // Load agent operational data independently: a failed endpoint must never be
+  // represented as an empty successful result or hide the other dashboard data.
+  const refreshAgentData = useCallback(async () => {
+    const keys = ['agents', 'tasks', 'approvals', 'runs'] as const;
+    setDashboardAgentStatus(Object.fromEntries(keys.map((key) => [key, { status: 'loading' as const }])));
+    const results = await Promise.allSettled([
+      api.getAgents(), api.getAgentTasks(), api.getAgentApprovals(), api.getAgentRuns(),
+    ]);
+    const setters = [setDashboardAgents, setDashboardAgentTasks, setDashboardAgentApprovals, setDashboardAgentRuns];
+    const nextStatus: Record<string, { status: 'success' | 'error'; error?: string }> = {};
+    results.forEach((result, index) => {
+      const key = keys[index];
+      if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+        setters[index](result.value);
+        nextStatus[key] = { status: 'success' };
+      } else {
+        const message = result.status === 'rejected'
+          ? (result.reason instanceof Error ? result.reason.message : String(result.reason || 'Erro desconhecido'))
+          : 'A API retornou um formato inesperado (era esperado um array).';
+        nextStatus[key] = { status: 'error', error: message };
+        console.error('[Dashboard] Falha ao carregar ' + key + ':', message);
+      }
+    });
+    setDashboardAgentStatus(nextStatus);
+  }, []);
+
   // Load all workspace data
   const refreshAll = useCallback(async () => {
     if (!authState.isAuthenticated) return;
@@ -201,18 +230,8 @@ export default function App() {
       setProducts(prods);
       setCampaigns(camps);
 
-      // Agent operations are supplementary to the CRM dashboard: a permissions or
-      // migration issue must not prevent conversations and CRM data from loading.
-      const agentResults = await Promise.allSettled([
-        api.getAgents(),
-        api.getAgentTasks(),
-        api.getAgentApprovals(),
-        api.getAgentRuns(),
-      ]);
-      setDashboardAgents(agentResults[0].status === 'fulfilled' ? agentResults[0].value : []);
-      setDashboardAgentTasks(agentResults[1].status === 'fulfilled' ? agentResults[1].value : []);
-      setDashboardAgentApprovals(agentResults[2].status === 'fulfilled' ? agentResults[2].value : []);
-      setDashboardAgentRuns(agentResults[3].status === 'fulfilled' ? agentResults[3].value : []);
+      // Supplementary agent endpoints report their own loading/error states.
+      void refreshAgentData();
     } catch (err) {
       console.error('[App] Failed to load data:', err);
       const message = err instanceof Error ? err.message : 'Falha ao carregar dados.';
@@ -221,7 +240,7 @@ export default function App() {
         void handleLogout();
       }
     }
-  }, [authState.isAuthenticated, handleLogout]);
+  }, [authState.isAuthenticated, handleLogout, refreshAgentData]);
 
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleRefreshAll = useCallback(() => {
@@ -564,6 +583,8 @@ export default function App() {
           agentTasks={dashboardAgentTasks}
           agentApprovals={dashboardAgentApprovals}
           agentRuns={dashboardAgentRuns}
+          agentDataStatus={dashboardAgentStatus}
+          onRefreshAgents={() => void refreshAgentData()}
           onNavigate={(tab) => setActiveTab(tab)}
         />
       )}
