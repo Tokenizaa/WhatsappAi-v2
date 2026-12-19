@@ -87,6 +87,14 @@ test('API Adapter: exposes connect, pairing-code, status, restart, disconnect, a
   const dbStub: any = {
     getInstances: () => Array.from(instances.values()),
     getInstance: (id: string) => instances.get(id),
+    getConversation: (id: string) => {
+      const records: Record<string, any> = {
+        'conv-disconnected': { id: 'conv-disconnected', instanceId: 'inst-api', contactId: 'c-1', contactPhone: '5511999998888', assignedAgentId: null },
+        'conv-invalid-recipient': { id: 'conv-invalid-recipient', instanceId: 'inst-api', contactId: 'c-1', contactPhone: 'LID:999', assignedAgentId: null },
+        'conv-send-ok': { id: 'conv-send-ok', instanceId: 'inst-api', contactId: 'c-1', contactPhone: '5511988887777', assignedAgentId: null },
+      };
+      return records[id];
+    },
     createInstance: ({ name, phone }: any) => {
       const id = `inst-${Date.now()}`;
       const rec: WhatsAppInstance = {
@@ -207,7 +215,7 @@ test('API Adapter: exposes connect, pairing-code, status, restart, disconnect, a
   const sendDisconnected = await fetch(`${baseUrl}/api/messages/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instanceId: 'inst-api', to: '5511999998888', text: 'hi' })
+    body: JSON.stringify({ conversationId: 'conv-disconnected', instanceId: 'inst-api', to: '5511999998888', text: 'hi' })
   });
   assert.equal(sendDisconnected.status, 409);
 
@@ -250,14 +258,14 @@ test('API Adapter: exposes connect, pairing-code, status, restart, disconnect, a
   const invalidRecipientRes = await fetch(`${baseUrl}/api/messages/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instanceId: 'inst-api', to: 'LID:999', text: 'nope' })
+    body: JSON.stringify({ conversationId: 'conv-invalid-recipient', instanceId: 'inst-api', to: 'LID:999', text: 'nope' })
   });
   assert.equal(invalidRecipientRes.status, 400);
 
   const sendOk = await fetch(`${baseUrl}/api/messages/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instanceId: 'inst-api', to: '5511988887777', text: 'hello' })
+    body: JSON.stringify({ conversationId: 'conv-send-ok', instanceId: 'inst-api', to: '5511988887777', text: 'hello' })
   });
   assert.equal(sendOk.status, 201);
   const sentJson = (await sendOk.json()) as any;
