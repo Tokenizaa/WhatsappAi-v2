@@ -34,7 +34,6 @@ FROM (
   UNION SELECT project_id FROM public.whatsbot_agent_task_dependencies
   UNION SELECT project_id FROM public.whatsbot_agent_task_comments
   UNION SELECT project_id FROM public.whatsbot_agent_deliverables
-  UNION SELECT project_id FROM public.whatsbot_schema_migrations
   UNION SELECT project_id FROM public.db_admin_audit_logs
   UNION SELECT project_id FROM public.db_backup_records
 ) AS existing_projects
@@ -53,7 +52,7 @@ BEGIN
     'whatsbot_agent_activity','whatsbot_agent_documents','whatsbot_agent_skills',
     'whatsbot_agent_skill_bindings','whatsbot_agent_memory','whatsbot_agent_task_dependencies',
     'whatsbot_agent_task_comments','whatsbot_agent_deliverables',
-    'whatsbot_schema_migrations','db_admin_audit_logs','db_backup_records'
+    'db_admin_audit_logs','db_backup_records'
   ] LOOP
     EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS project_id TEXT', t);
     EXECUTE format('UPDATE public.%I SET project_id = ''whatsbot'' WHERE project_id IS NULL', t);
