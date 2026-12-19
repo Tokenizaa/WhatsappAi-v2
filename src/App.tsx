@@ -64,6 +64,10 @@ export default function App() {
   const [users, setUsers] = useState<SystemUser[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [dashboardAgents, setDashboardAgents] = useState<any[]>([]);
+  const [dashboardAgentTasks, setDashboardAgentTasks] = useState<any[]>([]);
+  const [dashboardAgentApprovals, setDashboardAgentApprovals] = useState<any[]>([]);
+  const [dashboardAgentRuns, setDashboardAgentRuns] = useState<any[]>([]);
   const [dataError, setDataError] = useState<string | null>(null);
 
   // Global Modals
@@ -196,6 +200,19 @@ export default function App() {
       setUsers(usrs);
       setProducts(prods);
       setCampaigns(camps);
+
+      // Agent operations are supplementary to the CRM dashboard: a permissions or
+      // migration issue must not prevent conversations and CRM data from loading.
+      const agentResults = await Promise.allSettled([
+        api.getAgents(),
+        api.getAgentTasks(),
+        api.getAgentApprovals(),
+        api.getAgentRuns(),
+      ]);
+      setDashboardAgents(agentResults[0].status === 'fulfilled' ? agentResults[0].value : []);
+      setDashboardAgentTasks(agentResults[1].status === 'fulfilled' ? agentResults[1].value : []);
+      setDashboardAgentApprovals(agentResults[2].status === 'fulfilled' ? agentResults[2].value : []);
+      setDashboardAgentRuns(agentResults[3].status === 'fulfilled' ? agentResults[3].value : []);
     } catch (err) {
       console.error('[App] Failed to load data:', err);
       const message = err instanceof Error ? err.message : 'Falha ao carregar dados.';
@@ -543,6 +560,10 @@ export default function App() {
           analytics={analytics}
           instances={instances}
           logs={logs}
+          agents={dashboardAgents}
+          agentTasks={dashboardAgentTasks}
+          agentApprovals={dashboardAgentApprovals}
+          agentRuns={dashboardAgentRuns}
           onNavigate={(tab) => setActiveTab(tab)}
         />
       )}
