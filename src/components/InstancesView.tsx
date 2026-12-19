@@ -19,7 +19,7 @@ import {
   KeyRound,
   Loader2
 } from 'lucide-react';
-import { WhatsAppInstance } from '../types';
+import { WhatsAppInstance, Conversation } from '../types';
 import { api } from '../services/api';
 import {
   deriveInstanceModalView,
@@ -28,12 +28,14 @@ import {
 
 interface InstancesViewProps {
   instances: WhatsAppInstance[];
+  conversations: Conversation[];
   onOpenNewInstanceModal: () => void;
   onRefresh: () => void;
 }
 
 export const InstancesView: React.FC<InstancesViewProps> = ({
   instances,
+  conversations,
   onOpenNewInstanceModal,
   onRefresh
 }) => {
@@ -269,7 +271,17 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
     setTestResult(null);
 
     try {
+      const normalizePhone = (value: string) => value.replace(/\D/g, '');
+      const conversation = conversations.find((item) =>
+        item.instanceId === sendTestModal.id &&
+        [item.contactPhone, item.whatsappJid || ''].some((candidate) => normalizePhone(candidate) === phone)
+      );
+      if (!conversation) {
+        setTestError('Não existe uma conversa deste número nesta instância e neste projeto. Abra o atendimento antes de enviar o teste.');
+        return;
+      }
       const sent = await api.sendMessage({
+        conversationId: conversation.id,
         instanceId: sendTestModal.id,
         to: phone,
         text: testMessage.trim(),

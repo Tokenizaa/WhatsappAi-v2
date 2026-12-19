@@ -281,7 +281,6 @@ export const waProviderMessages = pgTable(
   'wa_provider_messages',
   {
     projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
-    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     providerMessageId: text('provider_message_id').notNull(),

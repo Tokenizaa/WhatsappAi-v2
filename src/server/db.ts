@@ -1824,6 +1824,9 @@ class DatabaseService {
       .filter(stage => /ganh|fechad|conclu/i.test(stage.title))
       .map(stage => stage.id);
     const convertedLeads = this.data.leads.filter(lead => convertedStageIds.includes(lead.stageId)).length;
+    const lostStageIds = stages.filter(stage => /perdid|lost|cancelad/i.test(stage.title)).map(stage => stage.id);
+    const closedLeadStageIds = new Set([...convertedStageIds, ...lostStageIds]);
+    const activeLeads = this.data.leads.filter(lead => !closedLeadStageIds.has(lead.stageId)).length;
 
     const stageMap: Record<string, { count: number; value: number }> = {};
     stages.forEach(stage => { stageMap[stage.id] = { count: 0, value: 0 }; });
@@ -1888,6 +1891,7 @@ class DatabaseService {
       openConversations,
       closedConversations,
       totalLeads,
+      activeLeads,
       convertedLeads,
       totalPipelineValue,
       totalContacts,

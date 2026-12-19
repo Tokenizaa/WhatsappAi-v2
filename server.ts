@@ -916,9 +916,9 @@ app.post('/api/webhooks/:id/test', requirePermission('webhooks', 'write'), async
   }
 });
 
-app.get('/api/webhooks/logs', async (_req, res) => {
+app.get('/api/webhooks/logs', async (req, res) => {
   try {
-    res.json(await pgRepo.getWebhookLogs());
+    res.json(await pgRepo.getWebhookLogs(requestedProjectId(req)));
   } catch (error: unknown) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load webhook logs' });
   }

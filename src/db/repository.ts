@@ -300,6 +300,7 @@ function mapWebhookRow(row: typeof webhooks.$inferSelect, maskSecret = true): We
 function mapWebhookLogRow(row: typeof webhookLogs.$inferSelect): WebhookLog {
   return {
     id: row.id,
+    projectId: row.projectId,
     webhookId: row.webhookId,
     url: row.url,
     event: row.event,
@@ -621,6 +622,7 @@ export class PostgresRepository {
 
   async findOrCreateContactByIdentity(params: {
     projectId?: string;
+    instanceId?: string;
     chatJid: string;
     senderPhone?: string;
     displayPhone: string;
@@ -628,7 +630,7 @@ export class PostgresRepository {
   }): Promise<Contact> {
     try {
       const { chatJid, senderPhone, displayPhone, pushName } = params;
-      const projectId = params.projectId || 'whatsbot';
+      const projectId = params.projectId || (params.instanceId ? await this.resolveInstanceProjectId(params.instanceId) : 'whatsbot');
       const candidatePhones = Array.from(
         new Set([senderPhone, displayPhone].filter((p): p is string => Boolean(p && p.trim()))),
       );
@@ -1284,7 +1286,7 @@ export class PostgresRepository {
     }
   }
 
-  async getCampaign(id: string): Promise<Campaign | null> {
+  async getCampaign(id: string, projectId?: string): Promise<Campaign | null> {
     try {
       const rows = await db.select().from(campaigns).where(projectId ? and(eq(campaigns.id, id), eq(campaigns.projectId, projectId)) : eq(campaigns.id, id)).limit(1);
       return rows[0] ? mapCampaignRow(rows[0]) : null;
@@ -1798,6 +1800,7 @@ export class PostgresRepository {
         .insert(webhookLogs)
         .values({
           id: `whl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          projectId: log.projectId || 'whatsbot',
           webhookId: log.webhookId,
           url: log.url,
           event: log.event,
@@ -1814,7 +1817,7 @@ export class PostgresRepository {
     }
   }
 
-  async getWebhookLogs(): Promise<WebhookLog[]> {
+  async getWebhookLogs(projectId = 'whatsbot'): Promise<WebhookLog[]> {
     try {
       const rows = await db
         .select()

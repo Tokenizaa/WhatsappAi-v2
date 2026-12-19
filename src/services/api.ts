@@ -517,8 +517,8 @@ export const api = {
     return apiFetch(`/api/webhooks/${id}/test`, { method: 'POST' });
   },
 
-  async getWebhookLogs(): Promise<WebhookLog[]> {
-    return apiFetch('/api/webhooks/logs');
+  async getWebhookLogs(projectId = 'whatsbot'): Promise<WebhookLog[]> {
+    return apiFetch(`/api/webhooks/logs?projectId=${encodeURIComponent(projectId)}`);
   },
 
   // --- Analytics & Logs ---

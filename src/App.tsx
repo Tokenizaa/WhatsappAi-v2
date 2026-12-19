@@ -647,6 +647,7 @@ export default function App() {
       {activeTab === 'instances' && (
         <InstancesView
           instances={instances}
+          conversations={conversations}
           onOpenNewInstanceModal={() => setNewInstanceModal(true)}
           onRefresh={refreshAll}
         />

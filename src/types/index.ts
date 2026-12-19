@@ -302,6 +302,7 @@ export interface WebhookEndpoint {
 }
 
 export interface WebhookLog {
+  projectId?: string;
   id: string;
   webhookId: string;
   url: string;

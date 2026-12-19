@@ -77,7 +77,10 @@ export class WebhookDispatcher {
     payload: unknown,
     targetWebhookId?: string
   ): Promise<WebhookDeliveryResult[]> {
-    const allWebhooks = await this.database.getWebhooks();
+    const payloadRecord = payload && typeof payload === 'object' ? payload as Record<string, any> : {};
+    const payloadProjectId = typeof payloadRecord.projectId === 'string' ? payloadRecord.projectId : payloadRecord.contact?.projectId;
+    const projectId = typeof payloadProjectId === 'string' ? payloadProjectId : 'whatsbot';
+    const allWebhooks = await this.database.getWebhooks(projectId);
     const endpoints = allWebhooks.filter((wh) =>
       wh.isActive &&
       (!targetWebhookId || wh.id === targetWebhookId) &&
@@ -128,8 +131,9 @@ export class WebhookDispatcher {
         lastDeliveryStatus: statusCode,
         lastDeliveryAt: new Date().toISOString(),
         failureCount: ok ? 0 : endpoint.failureCount + 1
-      });
+      }, projectId);
       await this.database.addWebhookLog({
+        projectId,
         webhookId: endpoint.id,
         url: endpoint.url,
         event: eventName,
@@ -176,6 +180,7 @@ export function createDbOutboundStore(
           ? input.to.split('@')[0]
           : input.to.replace(/\D/g, '') || input.to;
         const contact = await database.findOrCreateContactByIdentity({
+          instanceId: input.instanceId,
           chatJid: input.providerJid,
           senderPhone: input.providerJid.endsWith('@s.whatsapp.net')
             ? input.providerJid.split('@')[0]
@@ -338,6 +343,7 @@ export class CrmOrchestrator {
     timestamp?: string;
   }): Promise<ChatMessage> {
     const contact = await this.database.findOrCreateContactByIdentity({
+      instanceId: params.instanceId,
       chatJid: params.chatJid,
       senderPhone: params.senderPhone,
       displayPhone: params.displayPhone,
