@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { ChatMessage, Conversation, MessageType, WhatsAppInstance } from '../types/index.ts';
 import { buildCatalogAssistantReply } from './catalog-assistant.ts';
-import { buildProjectSelectionMessage, resolveInboundProject } from './whatsapp/project-router.ts';
+import { buildProjectSelectionMessage, resolveCustomerFacingAgent, resolveInboundProject } from './whatsapp/project-router.ts';
 import { aiService } from './ai-service.ts';
 import { pgRepo, type PostgresRepository } from '../db/repository.ts';
 import { validatePublicHttpUrl } from './webhook-security.ts';
@@ -473,8 +473,9 @@ export class CrmOrchestrator {
     }
 
     const chatbot = await this.database.getChatbotConfig(projectId);
-    // Once a human operator owns the conversation, automatic chatbot replies must pause.
-    if (!chatbot.enabled || conv.assignedAgentId) return;
+    const activeAgentAssignment = await this.database.getActiveWhatsAppAgentAssignment(projectId, conv.id);
+    // A human assignment pauses automation; a project-scoped AI agent assignment does not.
+    if (!chatbot.enabled || (conv.assignedAgentId && !activeAgentAssignment)) return;
 
     if (!isWithinBusinessHours(chatbot.businessHours)) {
       const now = new Date();
@@ -529,13 +530,21 @@ export class CrmOrchestrator {
         return;
       }
 
+      const customerAgents = await this.database.getWhatsAppCustomerAgents(projectId);
+      const customerAgent = resolveCustomerFacingAgent(content, customerAgents, activeAgentAssignment?.agentId);
+      if (customerAgent && activeAgentAssignment?.agentId !== customerAgent.id) {
+        await this.database.assignWhatsAppAgent({ projectId, conversationId: conv.id, agentId: customerAgent.id, agentName: customerAgent.name, channelRole: customerAgent.channelRole });
+      }
       const history = (await this.database.getMessages(conv.id, projectId))
         .slice(-8)
         .map((m) => ({
           role: (m.fromMe ? 'model' : 'user') as 'user' | 'model',
           content: m.content
         }));
-      const reply = await aiService.generateChatbotReply(content, history, chatbot.aiPrompt);
+      const agentPrompt = customerAgent
+        ? [chatbot.aiPrompt, 'Você está atendendo exclusivamente o projeto ' + projectId + '.', 'Agente responsável: ' + customerAgent.name + ' — ' + customerAgent.title + '.', customerAgent.instructions, customerAgent.soul, 'Use apenas informações, catálogo, políticas e histórico deste projeto. Se não souber, peça validação humana.'].filter(Boolean).join('\n\n')
+        : chatbot.aiPrompt;
+      const reply = await aiService.generateChatbotReply(content, history, agentPrompt);
       if (reply) {
         await this.provider
           .sendMessage({

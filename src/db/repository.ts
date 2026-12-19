@@ -30,6 +30,9 @@ import {
   webhooks,
   whatsappProjectChannels,
   whatsappProjectSessions,
+  whatsbotAgents,
+  whatsappProjectAgents,
+  whatsappAgentAssignments,
 } from './schema.ts';
 import { listSystemUsers } from './users.ts';
 import { generateApiKeyPair } from '../server/auth-helpers.ts';
@@ -383,6 +386,7 @@ export class PostgresRepository {
     const id = `prj-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
     const rows = await db.insert(projects).values({ id, name: data.name.trim(), description: data.description || '', status: 'active', createdAt: now, updatedAt: now }).returning();
     const row = rows[0];
+    await this.provisionWhatsAppCustomerAgents(id);
     return { id: row.id, name: row.name, description: row.description, status: row.status as Project['status'], createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
 
@@ -453,6 +457,90 @@ export class PostgresRepository {
     } catch (error) {
       wrapDbError('deleteWhatsAppProjectChannel failed', error);
     }
+  }
+
+  async getWhatsAppCustomerAgents(projectId: string): Promise<Array<{ id: string; name: string; title: string; instructions: string; soul: string; channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist'; intentKeywords: string[]; priority: number }>> {
+    try {
+      const rows = await db.select({
+        id: whatsbotAgents.id, name: whatsbotAgents.name, title: whatsbotAgents.title,
+        instructions: whatsbotAgents.instructions, soul: whatsbotAgents.soul,
+        channelRole: whatsappProjectAgents.channelRole, intentKeywords: whatsappProjectAgents.intentKeywords,
+        priority: whatsappProjectAgents.priority,
+      }).from(whatsappProjectAgents)
+        .innerJoin(whatsbotAgents, eq(whatsbotAgents.id, whatsappProjectAgents.agentId))
+        .where(and(eq(whatsappProjectAgents.projectId, projectId), eq(whatsappProjectAgents.enabled, true), eq(whatsbotAgents.projectId, projectId), eq(whatsbotAgents.status, 'active')))
+        .orderBy(whatsappProjectAgents.priority);
+      return rows.map((row) => ({ ...row, channelRole: row.channelRole as 'frontdesk' | 'sales' | 'support' | 'specialist', intentKeywords: row.intentKeywords || [] }));
+    } catch (error) {
+      wrapDbError('getWhatsAppCustomerAgents failed', error);
+    }
+  }
+
+  async getActiveWhatsAppAgentAssignment(projectId: string, conversationId: string): Promise<{ agentId: string; channelRole: string } | null> {
+    try {
+      const rows = await db.select({ agentId: whatsappAgentAssignments.agentId, channelRole: whatsappAgentAssignments.channelRole })
+        .from(whatsappAgentAssignments)
+        .where(and(eq(whatsappAgentAssignments.projectId, projectId), eq(whatsappAgentAssignments.conversationId, conversationId), eq(whatsappAgentAssignments.status, 'active')))
+        .limit(1);
+      return rows[0] || null;
+    } catch (error) {
+      wrapDbError('getActiveWhatsAppAgentAssignment failed', error);
+    }
+  }
+
+  async assignWhatsAppAgent(data: { projectId: string; conversationId: string; agentId: string; agentName: string; channelRole: string }): Promise<void> {
+    try {
+      const active = await this.getActiveWhatsAppAgentAssignment(data.projectId, data.conversationId);
+      if (active?.agentId === data.agentId) return;
+      await db.update(whatsappAgentAssignments).set({ status: 'transferred', endedAt: new Date() })
+        .where(and(eq(whatsappAgentAssignments.projectId, data.projectId), eq(whatsappAgentAssignments.conversationId, data.conversationId), eq(whatsappAgentAssignments.status, 'active')));
+      await db.insert(whatsappAgentAssignments).values({
+        id: 'waa-' + crypto.randomBytes(10).toString('hex'), projectId: data.projectId,
+        conversationId: data.conversationId, agentId: data.agentId, channelRole: data.channelRole,
+        status: 'active', assignedBy: 'intent-router',
+      });
+      await this.updateConversation(data.conversationId, { assignedAgentId: data.agentId, assignedAgentName: data.agentName }, data.projectId);
+    } catch (error) {
+      wrapDbError('assignWhatsAppAgent failed', error);
+    }
+  }
+
+  async provisionWhatsAppCustomerAgents(projectId: string): Promise<void> {
+    const templates = await db.select().from(whatsbotAgents).where(and(eq(whatsbotAgents.projectId, 'whatsbot'), inArray(whatsbotAgents.id, ['wb-coo', 'wb-cro', 'wb-sales', 'wb-support'])));
+    const byId = new Map(templates.map((agent) => [agent.id, agent]));
+    const slug = projectId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const definitions = [
+      { suffix: 'coo', template: 'wb-coo', name: undefined, title: undefined, reportsTo: null as string | null },
+      { suffix: 'cro', template: 'wb-cro', name: undefined, title: undefined, reportsTo: null as string | null },
+      { suffix: 'frontdesk', template: 'wb-support', name: 'Atendimento', title: 'Recepção e Triagem', reportsTo: 'coo' },
+      { suffix: 'sales', template: 'wb-sales', name: undefined, title: undefined, reportsTo: 'cro' },
+      { suffix: 'support', template: 'wb-support', name: undefined, title: undefined, reportsTo: 'coo' },
+    ];
+    const agentRows = definitions.flatMap((definition) => {
+      const template = byId.get(definition.template);
+      if (!template) return [];
+      const id = 'wa-' + slug + '-' + definition.suffix;
+      return [{
+        id, projectId, name: definition.name || template.name, title: definition.title || template.title,
+        role: template.role, department: template.department,
+        reportsTo: definition.reportsTo ? 'wa-' + slug + '-' + definition.reportsTo : null,
+        status: 'active', adapter: template.adapter, model: template.model,
+        instructions: definition.suffix === 'frontdesk' ? 'Receba o cliente, identifique a necessidade e encaminhe para vendas ou suporte dentro deste projeto. Nunca use dados de outro projeto.' : template.instructions,
+        soul: definition.suffix === 'frontdesk' ? 'Atendimento inicial cordial, objetivo e seguro. Confirme o projeto antes de responder.' : template.soul,
+        capabilities: template.capabilities,
+      }];
+    });
+    if (!agentRows.length) return;
+    await db.insert(whatsbotAgents).values(agentRows).onConflictDoNothing();
+    const roles = [
+      { suffix: 'frontdesk', role: 'frontdesk', keywords: [], priority: 10 },
+      { suffix: 'sales', role: 'sales', keywords: ['preço', 'preco', 'valor', 'comprar', 'contratar', 'orçamento', 'orcamento', 'plano', 'serviço', 'servico', 'agendar'], priority: 20 },
+      { suffix: 'support', role: 'support', keywords: ['problema', 'erro', 'não funciona', 'nao funciona', 'suporte', 'ajuda', 'reclamação', 'reclamacao', 'cancelar'], priority: 20 },
+    ];
+    await db.insert(whatsappProjectAgents).values(roles.map((role) => ({
+      id: 'wpa-' + slug + '-' + role.suffix, projectId, agentId: 'wa-' + slug + '-' + role.suffix,
+      channelRole: role.role, enabled: true, intentKeywords: role.keywords, priority: role.priority,
+    }))).onConflictDoNothing();
   }
   async ping(): Promise<void> {
     try {

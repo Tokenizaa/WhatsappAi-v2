@@ -418,6 +418,32 @@ export const whatsbotAgents = pgTable(
   ],
 );
 
+export const whatsappProjectAgents = pgTable('whatsapp_project_agents', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  agentId: text('agent_id').notNull(),
+  channelRole: text('channel_role').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  intentKeywords: jsonb('intent_keywords').$type<string[]>().notNull().default([]),
+  priority: integer('priority').notNull().default(100),
+}, (table) => ({
+  projectAgentUnique: uniqueIndex('whatsapp_project_agents_project_agent_uidx').on(table.projectId, table.agentId),
+  projectRoleIdx: index('whatsapp_project_agents_project_role_idx').on(table.projectId, table.channelRole, table.enabled),
+}));
+
+export const whatsappAgentAssignments = pgTable('whatsapp_agent_assignments', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull(),
+  agentId: text('agent_id').notNull(),
+  channelRole: text('channel_role').notNull(),
+  status: text('status').notNull().default('active'),
+  assignedAt: timestamp('assigned_at', { withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  assignedBy: text('assigned_by').notNull().default('router'),
+}, (table) => ({
+  conversationIdx: index('whatsapp_agent_assignments_conversation_idx').on(table.projectId, table.conversationId, table.status),
+}));
 export const whatsbotAgentTasks = pgTable(
   'whatsbot_agent_tasks',
   {

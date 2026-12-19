@@ -47,3 +47,21 @@ export function buildProjectSelectionMessage(projects: Project[]): string {
     ...(activeProjects.length ? ['Escreva o nome do projeto para continuar.'] : [])
   ].join('\n');
 }
+export interface CustomerFacingAgent {
+  id: string; name: string; title: string; instructions: string; soul: string;
+  channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist';
+  intentKeywords: string[]; priority: number;
+}
+
+export function resolveCustomerFacingAgent(message: string, agents: CustomerFacingAgent[], activeAgentId?: string | null): CustomerFacingAgent | null {
+  const normalizedMessage = normalize(message);
+  const intentMatches = agents.filter((agent) => agent.channelRole !== 'frontdesk' && agent.intentKeywords.some((keyword) => containsPhrase(normalizedMessage, keyword)));
+  if (intentMatches.length > 0) {
+    const ordered = [...intentMatches].sort((a, b) => a.priority - b.priority);
+    if (ordered.length > 1 && ordered[0].priority === ordered[1].priority) return agents.find((agent) => agent.channelRole === 'frontdesk') || null;
+    return ordered[0];
+  }
+  const active = agents.find((agent) => agent.id === activeAgentId);
+  if (active) return active;
+  return agents.find((agent) => agent.channelRole === 'frontdesk') || null;
+}
