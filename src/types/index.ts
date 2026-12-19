@@ -401,6 +401,7 @@ export interface AnalyticsSummary {
   openConversations: number;
   closedConversations: number;
   totalLeads: number;
+  activeLeads: number;
   convertedLeads: number;
   totalPipelineValue: number;
   totalContacts: number;
