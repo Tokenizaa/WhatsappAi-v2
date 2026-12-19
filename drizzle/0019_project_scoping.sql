@@ -13,7 +13,33 @@ INSERT INTO public.projects (id, name, description, status, created_at, updated_
 VALUES ('whatsbot', 'WhatsBot · dados existentes', 'Workspace legado para preservar e isolar os registros anteriores à organização por projetos.', 'active', NOW()::text, NOW()::text)
 ON CONFLICT (id) DO NOTHING;
 
-DO $$
+-- Preserve any project identifiers already used by the agent organization.
+INSERT INTO public.projects (id, name, description, status, created_at, updated_at)
+SELECT DISTINCT existing_projects.project_id,
+       'Projeto ' || existing_projects.project_id,
+       'Projeto importado da estrutura de agentes existente.',
+       'active',
+       NOW()::text,
+       NOW()::text
+FROM (
+  SELECT project_id FROM public.whatsbot_agents
+  UNION SELECT project_id FROM public.whatsbot_agent_tasks
+  UNION SELECT project_id FROM public.whatsbot_agent_runs
+  UNION SELECT project_id FROM public.whatsbot_agent_approvals
+  UNION SELECT project_id FROM public.whatsbot_agent_activity
+  UNION SELECT project_id FROM public.whatsbot_agent_documents
+  UNION SELECT project_id FROM public.whatsbot_agent_skills
+  UNION SELECT project_id FROM public.whatsbot_agent_skill_bindings
+  UNION SELECT project_id FROM public.whatsbot_agent_memory
+  UNION SELECT project_id FROM public.whatsbot_agent_task_dependencies
+  UNION SELECT project_id FROM public.whatsbot_agent_task_comments
+  UNION SELECT project_id FROM public.whatsbot_agent_deliverables
+) AS existing_projects
+WHERE existing_projects.project_id IS NOT NULL
+  AND btrim(existing_projects.project_id) <> ''
+ON CONFLICT (id) DO NOTHING;
+
+DO $
 DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY[

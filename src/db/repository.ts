@@ -1033,6 +1033,12 @@ export class PostgresRepository {
   }
 
   // --- Provider Messages (for Baileys getMessage retries) ---
+  private async resolveInstanceProjectId(instanceId: string): Promise<string> {
+    const rows = await db.select({ projectId: instances.projectId })
+      .from(instances).where(eq(instances.id, instanceId)).limit(1);
+    return rows[0]?.projectId || 'whatsbot';
+  }
+
   async saveProviderMessage(params: {
     instanceId: string;
     providerMessageId: string;
@@ -1042,10 +1048,12 @@ export class PostgresRepository {
   }): Promise<void> {
     try {
       const rawJson = JSON.stringify(params.rawMessage, BufferJSON.replacer);
+      const projectId = await this.resolveInstanceProjectId(params.instanceId);
       const now = new Date().toISOString();
       await db
         .insert(waProviderMessages)
         .values({
+          projectId,
           instanceId: params.instanceId,
           providerMessageId: params.providerMessageId,
           remoteJid: params.remoteJid,
@@ -1060,6 +1068,7 @@ export class PostgresRepository {
             waProviderMessages.remoteJid,
           ],
           set: {
+            projectId,
             fromMe: params.fromMe,
             rawMessageJson: rawJson,
             updatedAt: now,
@@ -1134,9 +1143,11 @@ export class PostgresRepository {
   }): Promise<{ id: string; url: string; sizeBytes: number }> {
     try {
       const id = `media-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+      const projectId = await this.resolveInstanceProjectId(params.instanceId);
       const sizeBytes = params.buffer.length;
       await db.insert(waMediaFiles).values({
         id,
+        projectId,
         instanceId: params.instanceId,
         messageId: params.messageId,
         mimeType: params.mimeType,
