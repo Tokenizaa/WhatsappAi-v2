@@ -823,12 +823,12 @@ export const DatabaseAdminView: React.FC = () => {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || selectedMigrationNames.length === 0 || !migrations?.valid}
                   onClick={() => void handleGeneratePlan()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 text-xs font-semibold"
                 >
                   <FileCode2 className="w-3.5 h-3.5" />
-                  Gerar plano
+                  Preparar aplicação ({selectedMigrationNames.length})
                 </button>
                 <button
                   type="button"
@@ -858,10 +858,34 @@ export const DatabaseAdminView: React.FC = () => {
             )}
 
             {migrations && (
+              <div className="rounded-xl border border-zinc-800 bg-[#111113] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-zinc-100">
+                    {selectedMigrationNames.length} de {pendingMigrationNames.length} migração(ões) pendente(s) selecionada(s)
+                  </p>
+                  <p className="text-[11px] text-zinc-400 mt-1">
+                    A seleção respeita a ordem do histórico: ao marcar uma versão posterior, as anteriores pendentes também são incluídas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || pendingMigrationNames.length === 0 || !migrations.valid}
+                  onClick={handleSelectAllPending}
+                  className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-xs"
+                >
+                  {selectedMigrationNames.length === pendingMigrationNames.length && pendingMigrationNames.length > 0
+                    ? 'Limpar seleção'
+                    : 'Selecionar todas as pendentes'}
+                </button>
+              </div>
+            )}
+
+            {migrations && (
               <div className="rounded-xl border border-zinc-800 bg-[#111113] overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-zinc-800 text-zinc-500 uppercase text-[10px]">
                     <tr>
+                      <th className="py-3 px-4">Selecionar</th>
                       <th className="py-3 px-4">Versão</th>
                       <th className="py-3 px-4">Arquivo</th>
                       <th className="py-3 px-4">Status</th>
@@ -874,6 +898,16 @@ export const DatabaseAdminView: React.FC = () => {
                   <tbody className="divide-y divide-zinc-800/70">
                     {migrations.items.map((m: any) => (
                       <tr key={m.name} className="hover:bg-zinc-900/60">
+                        <td className="py-3 px-4">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar migração ${m.name}`}
+                            checked={selectedMigrationNames.includes(m.name)}
+                            disabled={m.status !== 'pending' || !migrations.valid || busy}
+                            onChange={(event) => handleToggleMigration(m.name, event.target.checked)}
+                            className="h-4 w-4 accent-emerald-500 disabled:opacity-30"
+                          />
+                        </td>
                         <td className="py-3 px-4 font-mono text-zinc-300">{m.version}</td>
                         <td className="py-3 px-4 font-mono text-zinc-100">{m.name}</td>
                         <td className="py-3 px-4">
@@ -912,7 +946,7 @@ export const DatabaseAdminView: React.FC = () => {
             {migrationPlan && (
               <div className="rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Plano de execução ({migrationPlan.pendingCount} pendente(s))</h3>
+                  <h3 className="text-sm font-semibold">Plano de execução ({migrationPlan.pendingCount} selecionada(s))</h3>
                   <span className="text-xs text-zinc-500">{formatDate(migrationPlan.generatedAt)}</span>
                 </div>
 
@@ -988,6 +1022,7 @@ export const DatabaseAdminView: React.FC = () => {
                         type="button"
                         disabled={
                           busy ||
+                          selectedMigrationNames.length === 0 ||
                           !migrations?.canApplyViaUi ||
                           !backupConfirmed ||
                           !backupRef.trim() ||
@@ -997,7 +1032,7 @@ export const DatabaseAdminView: React.FC = () => {
                         onClick={() => void handleApplyMigrations()}
                         className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-zinc-950 font-semibold"
                       >
-                        Aplicar migrações pendentes
+                        Aplicar {selectedMigrationNames.length} migração(ões) selecionada(s)
                       </button>
                     </div>
                   </div>
