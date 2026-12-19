@@ -13,6 +13,7 @@ import {
   csvEscapeCell,
   extractSqlImpact,
   sha256Hex,
+  selectPendingMigrationPrefix,
   validateMigrationLedger,
   validateReadOnlySql,
   verifyBackupReferenceAgainstList,
@@ -814,10 +815,11 @@ export async function getMigrationsOverview() {
   };
 }
 
-export async function generateMigrationPlan(actor?: AuditActor) {
+export async function generateMigrationPlan(actor?: AuditActor, selectedMigrationNames?: string[]) {
   const startedAt = Date.now();
   const overview = await getMigrationsOverview();
-  const pendingItems = overview.items.filter((i) => i.status === 'pending');
+  const allPendingItems = overview.items.filter((i) => i.status === 'pending');
+  const pendingItems = selectPendingMigrationPrefix(allPendingItems, selectedMigrationNames);
 
   let recordedBackups: any[] = [];
   let recordsLoadError: string | null = null;
@@ -844,6 +846,8 @@ export async function generateMigrationPlan(actor?: AuditActor) {
     blockingErrors: overview.errors,
     migrationCredentialsConfigured: overview.migrationCredentialsConfigured,
     pendingCount: pendingItems.length,
+    totalPendingCount: allPendingItems.length,
+    selectedMigrationNames: pendingItems.map((item) => item.name),
     hasDestructive: pendingItems.some((i) => i.impact.isDestructive),
     hasNonTransactional: pendingItems.some((i) => !i.impact.isTransactional),
     cloudSqlApiStatus: cloudSqlBackups.apiStatus,
@@ -876,7 +880,7 @@ export async function generateMigrationPlan(actor?: AuditActor) {
     status: overview.valid ? 'success' : 'warning',
     durationMs: Date.now() - startedAt,
     target: 'drizzle/',
-    summary: `Plano de migração gerado: ${pendingItems.length} pendente(s), ${overview.errors.length} erro(s) de validação.`,
+    summary: `Plano de migração gerado para ${pendingItems.length} selecionada(s) de ${allPendingItems.length} pendente(s), ${overview.errors.length} erro(s) de validação.`,
   });
 
   return plan;
@@ -888,6 +892,7 @@ export async function applyPendingMigrations(params: {
   backupRef?: string;
   confirmProduction?: boolean;
   confirmDestructive?: boolean;
+  selectedMigrationNames?: string[];
 }) {
   const startedAt = Date.now();
   const executionId = `mig-${crypto.randomUUID()}`;
@@ -973,7 +978,8 @@ export async function applyPendingMigrations(params: {
       };
     }
 
-    const hasDestructive = ledger.pending.some((m) => m.impact.isDestructive);
+    const selectedMigrations = selectPendingMigrationPrefix(ledger.pending, params.selectedMigrationNames);
+    const hasDestructive = selectedMigrations.some((m) => m.impact.isDestructive);
     if (hasDestructive && !params.confirmDestructive) {
       const err = new Error(
         'Há migrações destrutivas/irreversíveis pendentes. Exige confirmação explícita de risco destrutivo e backup verificado na API do Cloud SQL.',
@@ -1038,7 +1044,7 @@ export async function applyPendingMigrations(params: {
       ? 'cloudsql_api_verified'
       : 'operator_declared_api_unavailable';
 
-    for (const migration of ledger.pending) {
+    for (const migration of selectedMigrations) {
       const mStart = Date.now();
       if (migration.impact.isTransactional) {
         await client.query('BEGIN');
@@ -1083,6 +1089,7 @@ export async function applyPendingMigrations(params: {
         backupRef: params.backupRef.trim(),
         backupVerificationMode,
         verificationCode: verification.code,
+        selectedMigrationNames: selectedMigrations.map((migration) => migration.name),
         applied: appliedNow,
       },
     });
