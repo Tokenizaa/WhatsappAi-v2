@@ -18,7 +18,7 @@ CREATE INDEX IF NOT EXISTS whatsapp_project_channels_project_idx ON public.whats
 ALTER TABLE public.conversations DROP CONSTRAINT IF EXISTS conversations_instance_project_fkey;
 ALTER TABLE public.campaigns DROP CONSTRAINT IF EXISTS campaigns_instance_project_fkey;
 CREATE TABLE IF NOT EXISTS public.whatsapp_project_sessions (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   instance_id TEXT NOT NULL REFERENCES public.instances(id) ON DELETE CASCADE,
   sender_jid TEXT NOT NULL,
   project_id TEXT REFERENCES public.projects(id) ON DELETE SET NULL,

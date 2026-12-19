@@ -11,6 +11,10 @@ test('routes an explicit project mention', () => {
   const result = resolveInboundProject({ message: 'Olá, quero informações sobre Beleza Digital', projects });
   assert.equal(result.project?.id, 'beleza-digital');
 });
+test('routes a distinctive project-name token', () => {
+  const result = resolveInboundProject({ message: 'Quero saber sobre beleza', projects });
+  assert.equal(result.project?.id, 'beleza-digital');
+});
 test('normalizes accents', () => {
   const result = resolveInboundProject({ message: 'Quero falar sobre saude defesai', projects });
   assert.equal(result.project?.id, 'saude-defesai');

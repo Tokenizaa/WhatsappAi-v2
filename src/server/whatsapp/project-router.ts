@@ -21,7 +21,7 @@ export function resolveInboundProject(params: { message: string; projects: Proje
   const projects = params.projects.filter((project) => project.status === 'active');
   const message = normalize(params.message);
   const matches = projects.filter((project) => {
-    const nameTokens = project.name.split(/\\s+/).filter((token) => token.length >= 4);
+    const nameTokens = project.name.split(/\s+/).filter((token) => token.length >= 4);
     const aliases = 'routingAliases' in project && Array.isArray(project.routingAliases) ? project.routingAliases : [];
     const keywords = 'routingKeywords' in project && Array.isArray(project.routingKeywords) ? project.routingKeywords : [];
     return [project.name, project.id, ...nameTokens, ...aliases, ...keywords].some((candidate) => containsPhrase(message, candidate));
