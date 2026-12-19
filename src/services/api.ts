@@ -134,6 +134,7 @@ export const api = {
 
   async createInstance(params: {
     name: string;
+    projectId?: string;
     phone?: string;
   }): Promise<WhatsAppInstance> {
     return apiFetch('/api/instances', {
@@ -467,8 +468,8 @@ export const api = {
   async getAgentTelemetry(): Promise<any> { return apiFetch('/api/agent-telemetry/summary'); },
   async getAgentActivity(): Promise<any[]> { return apiFetch('/api/agent-activity'); },
   // --- Webhooks ---
-  async getWebhooks(): Promise<WebhookEndpoint[]> {
-    return apiFetch('/api/webhooks');
+  async getWebhooks(projectId = 'whatsbot'): Promise<WebhookEndpoint[]> {
+    return apiFetch(`/api/webhooks?projectId=${encodeURIComponent(projectId)}`);
   },
 
   async createWebhook(data: Partial<WebhookEndpoint>): Promise<WebhookEndpoint> {

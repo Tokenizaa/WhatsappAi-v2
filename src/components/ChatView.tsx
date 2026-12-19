@@ -191,6 +191,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setErrorMessage(null);
     try {
       const newMsg = await api.sendMessage({
+        projectId,
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
@@ -256,6 +257,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
     try {
       const newMsg = await api.sendProduct({
+        projectId,
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
@@ -278,6 +280,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
     try {
       const newMsg = await api.sendInteractive({
+        projectId,
         instanceId: currentInstance.id,
         conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,

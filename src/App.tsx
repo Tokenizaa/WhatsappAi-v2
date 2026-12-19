@@ -383,7 +383,7 @@ export default function App() {
         return;
       }
 
-      await api.createInstance({ name: trimmedName });
+      await api.createInstance({ name: trimmedName, projectId: currentProjectId });
 
       setNewInstanceModal(false);
       setNewInstanceName('');
@@ -393,7 +393,7 @@ export default function App() {
       const message = err.message || 'Falha ao criar instância. Tente novamente.';
       if (message.includes('Tempo limite excedido')) {
         try {
-          const insts = await api.getInstances();
+          const insts = await api.getInstances(currentProjectId);
           const alreadyExists = insts.find(i => i.name.toLowerCase() === trimmedName.toLowerCase());
           if (alreadyExists) {
             setNewInstanceModal(false);

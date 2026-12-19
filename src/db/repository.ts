@@ -843,11 +843,16 @@ export class PostgresRepository {
         message.id ||
         `msg-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
       const timestamp = message.timestamp || new Date().toISOString();
+      const conversationRows = await db.select({ projectId: conversations.projectId })
+        .from(conversations).where(eq(conversations.id, message.conversationId)).limit(1);
+      if (!conversationRows[0]) throw new DomainValidationError('Conversa não encontrada para registrar a mensagem.');
+      const projectId = conversationRows[0].projectId;
 
       const inserted = await db
         .insert(messages)
         .values({
           id,
+          projectId,
           conversationId: message.conversationId,
           instanceId: message.instanceId,
           fromMe: message.fromMe,

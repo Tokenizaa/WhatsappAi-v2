@@ -543,8 +543,8 @@ app.post('/api/projects', requirePermission('settings', 'write'), async (req, re
   } catch (error) { res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to create project' }); }
 });
 
-function requestedProjectId(req: { query: Record<string, unknown> }): string {
-  const value = req.query.projectId;
+function requestedProjectId(req: { query: Record<string, unknown>; body?: Record<string, unknown> }): string {
+  const value = req.query.projectId ?? req.body?.projectId;
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value) ? value : 'whatsbot';
 }
 
