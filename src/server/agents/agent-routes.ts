@@ -892,8 +892,20 @@ export function createAgentRouter(pool: Pool, projectId = 'whatsbot'): express.R
         await client.query(
           `UPDATE public.whatsbot_agent_tasks
            SET status = 'queued', review_note = $1, wake_requested_at = NOW(), updated_at = NOW()
-           WHERE id = $2`,
-          [note || 'Fundador solicitou ajustes no plano.', approval.task_id],
+           WHERE id = $2 AND project_id = $3`,
+          [note || 'Fundador solicitou ajustes no plano.', approval.task_id, projectId],
+        );
+      } else if (decision === 'rejected' && approval.task_id) {
+        await client.query(
+          `UPDATE public.whatsbot_agent_tasks
+           SET status = 'blocked',
+               blocked_reason = $1,
+               review_note = $1,
+               escalation_level = 'founder',
+               wake_requested_at = NULL,
+               updated_at = NOW()
+           WHERE id = $2 AND project_id = $3`,
+          [note || 'Plano ou ação rejeitada pelo fundador.', approval.task_id, projectId],
         );
       }
 
