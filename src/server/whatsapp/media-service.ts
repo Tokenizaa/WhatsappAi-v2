@@ -103,6 +103,20 @@ export class MediaService {
     if (type === 'interactive' && interactiveData) {
       const body = interactiveData.header || text || 'Selecione uma opção:';
       const buttons = interactiveData.buttons || [];
+      if (interactiveData.type === 'list' && interactiveData.sections?.length) {
+        let optionNumber = 1;
+        const lines = [body];
+        for (const section of interactiveData.sections) {
+          lines.push('', section.title);
+          for (const row of section.rows) {
+            const detail = row.description ? ' — ' + row.description : '';
+            lines.push(String(optionNumber) + '. ' + row.title + detail);
+            optionNumber += 1;
+          }
+        }
+        lines.push('', 'Responda com o número ou o nome da opção desejada.');
+        return { text: lines.join('\n') };
+      }
       const hasOnlyReplyButtons =
         buttons.length > 0 && buttons.every((btn) => btn.type === 'reply');
 

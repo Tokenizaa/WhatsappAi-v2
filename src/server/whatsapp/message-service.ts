@@ -112,10 +112,10 @@ export class MessageService {
       input.localMessageId ||
       `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-    const displayContent =
-      input.text ||
-      input.interactiveData?.header ||
-      (input.productData ? `Produto: ${input.productData.title}` : `[${input.type}]`);
+    const listDisplay = input.interactiveData?.type === 'list' && input.interactiveData.sections?.length
+      ? [input.interactiveData.header || input.text || 'Selecione uma opção:', ...input.interactiveData.sections.flatMap((section) => [section.title, ...section.rows.map((row) => row.title + (row.description ? ' — ' + row.description : ''))])].join('\n')
+      : undefined;
+    const displayContent = listDisplay || input.text || input.interactiveData?.header || (input.productData ? `Produto: ${input.productData.title}` : `[${input.type}]`);
 
     await this.outboundStore.createPendingMessage({
       id: localMessageId,
