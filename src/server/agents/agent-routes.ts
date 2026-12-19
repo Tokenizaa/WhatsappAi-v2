@@ -831,8 +831,8 @@ export function createAgentRouter(pool: Pool, projectId = 'whatsbot'): express.R
 
       if (decision === 'approved' && Array.isArray(payload.workstreams) && payload.workstreams.length > 0) {
         const parentQ = await client.query(
-          `SELECT * FROM public.whatsbot_agent_tasks WHERE id = $1 FOR UPDATE`,
-          [approval.task_id],
+          `SELECT * FROM public.whatsbot_agent_tasks WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+          [approval.task_id, projectId],
         );
         if (!parentQ.rowCount) {
           await client.query('ROLLBACK');
@@ -885,8 +885,10 @@ export function createAgentRouter(pool: Pool, projectId = 'whatsbot'): express.R
           created.push(child.rows[0]);
         }
         await client.query(
-          `UPDATE public.whatsbot_agent_tasks SET status = 'in_progress', progress_pct = 25, updated_at = NOW() WHERE id = $1`,
-          [approval.task_id],
+          `UPDATE public.whatsbot_agent_tasks
+           SET status = 'in_progress', progress_pct = 25, updated_at = NOW()
+           WHERE id = $1 AND project_id = $2`,
+          [approval.task_id, projectId],
         );
       } else if (decision === 'revision_requested' && approval.task_id) {
         await client.query(
