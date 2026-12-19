@@ -38,7 +38,7 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
       return false;
     }
     const expectedRecipient = conversation.whatsappJid || conversation.contactPhone;
-    const normalizeDigits = (value: string) => value.replace(/\\D/g, '');
+    const normalizeDigits = (value: string) => value.replace(/\D/g, '');
     const sameRecipient = expectedRecipient === recipient || (
       !expectedRecipient.includes('@') && !expectedRecipient.startsWith('LID:') &&
       !recipient.includes('@') && !recipient.startsWith('LID:') &&
