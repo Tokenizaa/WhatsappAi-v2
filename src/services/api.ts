@@ -432,7 +432,7 @@ export const api = {
     });
   },
 
-  async getWhatsAppCustomerAgents(projectId = 'whatsbot'): Promise<Array<{ id: string; agentId: string; name: string; title: string; channelRole: string; enabled: boolean; intentKeywords: string[]; priority: number }>> {
+  async getWhatsAppCustomerAgents(projectId = 'whatsbot'): Promise<Array<{ id: string; agentId: string; name: string; title: string; channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist'; enabled: boolean; intentKeywords: string[]; priority: number }>> {
     return apiFetch(`/api/whatsapp/projects/${encodeURIComponent(projectId)}/customer-agents`);
   },
 
