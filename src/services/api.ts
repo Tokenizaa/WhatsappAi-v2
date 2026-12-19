@@ -21,6 +21,11 @@ import {
 import { getFreshIdToken } from '../lib/firebase.ts';
 
 let onAuthFailed: (() => void) | null = null;
+let activeProjectId = 'whatsbot';
+
+export function setActiveProjectId(projectId: string) {
+  if (/^[a-zA-Z0-9_-]{1,100}$/.test(projectId)) activeProjectId = projectId;
+}
 
 export function setAuthHandlers(handlers: {
   onAuthFailed: () => void;
@@ -34,6 +39,23 @@ async function apiFetch<T>(
   timeoutMs = 30000,
   allowRefresh = true
 ): Promise<T> {
+  let requestUrl = url;
+  let requestOptions = options;
+  if (url.startsWith('/api/')) {
+    if (!/[?&]projectId=/.test(requestUrl)) {
+      requestUrl += `${requestUrl.includes('?') ? '&' : '?'}projectId=${encodeURIComponent(activeProjectId)}`;
+    }
+    if (typeof options.body === 'string') {
+      try {
+        const body = JSON.parse(options.body);
+        if (body && typeof body === 'object' && !Array.isArray(body) && !('projectId' in body)) {
+          requestOptions = { ...options, body: JSON.stringify({ ...body, projectId: activeProjectId }) };
+        }
+      } catch {
+        // Non-JSON request bodies are passed through unchanged.
+      }
+    }
+  }
   const token = await getFreshIdToken(false);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -48,8 +70,8 @@ async function apiFetch<T>(
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, {
-      ...options,
+    const res = await fetch(requestUrl, {
+      ...requestOptions,
       headers,
       signal: controller.signal
     });
@@ -59,11 +81,11 @@ async function apiFetch<T>(
       const refreshedToken = await getFreshIdToken(true);
       if (refreshedToken) {
         return apiFetch<T>(
-          url,
+          requestUrl,
           {
-            ...options,
+            ...requestOptions,
             headers: {
-              ...((options.headers as Record<string, string>) || {}),
+              ...((requestOptions.headers as Record<string, string>) || {}),
               Authorization: `Bearer ${refreshedToken}`
             }
           },
@@ -95,6 +117,8 @@ async function apiFetch<T>(
 }
 
 export const api = {
+  setActiveProjectId,
+
   // --- Auth (Firebase ID Token + Cloud SQL User Sync) ---
   async getMe(): Promise<{ user: SystemUser }> {
     return apiFetch('/api/auth/me');
@@ -135,7 +159,6 @@ export const api = {
 
   async createInstance(params: {
     name: string;
-    projectId?: string;
     projectId?: string;
     phone?: string;
   }): Promise<WhatsAppInstance> {

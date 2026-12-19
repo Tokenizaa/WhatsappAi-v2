@@ -187,6 +187,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    api.setActiveProjectId(currentProjectId);
+  }, [currentProjectId]);
+
+  useEffect(() => {
     if (!authState.isAuthenticated) return;
     api.getProjects().then((items) => {
       setProjects(items);

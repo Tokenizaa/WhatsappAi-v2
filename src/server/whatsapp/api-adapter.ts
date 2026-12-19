@@ -55,8 +55,8 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     return true;
   };
 
-  const mergeInstanceWithRuntime = async (instanceId: string) => {
-    const record = await db.getInstance(instanceId);
+  const mergeInstanceWithRuntime = async (instanceId: string, projectId = 'whatsbot') => {
+    const record = await db.getInstance(instanceId, projectId);
     if (!record) return null;
     const runtime = provider.getInstanceState(instanceId);
     return {
@@ -115,7 +115,7 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
       }
       const userId = req.auth?.dbUser?.id;
       const inst = await db.createInstance({ name, provider: 'baileys', phone, projectId: typeof projectId === 'string' ? projectId : 'whatsbot', userId });
-      res.status(201).json((await mergeInstanceWithRuntime(inst.id)) || inst);
+      res.status(201).json((await mergeInstanceWithRuntime(inst.id, typeof projectId === 'string' ? projectId : 'whatsbot')) || inst);
     } catch (err: any) {
       const message = err.message || 'Falha ao criar instância';
       if (message.includes('Já existe uma instância') || message.includes('already exists')) {
@@ -131,7 +131,7 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.get('/instances/:id', async (req, res) => {
     try {
-      const merged = await mergeInstanceWithRuntime(req.params.id);
+      const merged = await mergeInstanceWithRuntime(req.params.id, typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot');
       if (!merged) return res.status(404).json({ error: 'Instância não encontrada' });
       res.json(merged);
     } catch (error: unknown) {
@@ -142,7 +142,7 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.get('/instances/:id/status', async (req, res) => {
     try {
-      const record = await db.getInstance(req.params.id);
+      const record = await db.getInstance(req.params.id, typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot');
       if (!record) return res.status(404).json({ error: 'Instância não encontrada' });
       const snapshot = provider.getInstanceState(req.params.id);
       res.json(snapshot);
@@ -240,7 +240,7 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
       }
       await provider.removeInstance(req.params.id);
       await db.deleteProviderMessagesByInstance(req.params.id);
-      const success = await db.deleteInstance(req.params.id);
+      const success = await db.deleteInstance(req.params.id, typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot');
       if (!success) return res.status(404).json({ error: 'Instância não encontrada' });
       res.json({ message: 'Instância removida com sucesso' });
     } catch (err: any) {

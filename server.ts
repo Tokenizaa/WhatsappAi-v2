@@ -332,7 +332,7 @@ app.post('/api/catalog', requirePermission('catalog', 'write'), async (req, res)
 
 app.put('/api/catalog/:id', requirePermission('catalog', 'write'), async (req, res) => {
   try {
-    const updated = await pgRepo.updateProduct(req.params.id, req.body);
+    const updated = await pgRepo.updateProduct(req.params.id, req.body, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Produto não encontrado' });
     eventBus.broadcast('catalog.updated', updated);
     res.json(updated);
@@ -343,7 +343,7 @@ app.put('/api/catalog/:id', requirePermission('catalog', 'write'), async (req, r
 
 app.delete('/api/catalog/:id', requirePermission('catalog', 'write'), async (req, res) => {
   try {
-    const success = await pgRepo.deleteProduct(req.params.id);
+    const success = await pgRepo.deleteProduct(req.params.id, requestedProjectId(req));
     if (!success) return res.status(404).json({ error: 'Produto não encontrado' });
     res.json({ message: 'Produto excluído do catálogo' });
   } catch (error: unknown) {
@@ -395,6 +395,8 @@ app.post('/api/campaigns', requirePermission('campaigns', 'write'), async (req, 
 
 app.post('/api/campaigns/:id/start', requirePermission('campaigns', 'write'), async (req, res) => {
   try {
+    const existing = await pgRepo.getCampaign(req.params.id, requestedProjectId(req));
+    if (!existing) return res.status(404).json({ error: 'Campanha não encontrada' });
     const campaign = await campaignWorker.enqueue(req.params.id);
     return res.status(202).json({
       message: 'Campanha aceita e processada em segundo plano.',
@@ -409,6 +411,8 @@ app.post('/api/campaigns/:id/start', requirePermission('campaigns', 'write'), as
 
 app.post('/api/campaigns/:id/cancel', requirePermission('campaigns', 'write'), async (req, res) => {
   try {
+    const existing = await pgRepo.getCampaign(req.params.id, requestedProjectId(req));
+    if (!existing) return res.status(404).json({ error: 'Campanha não encontrada' });
     const campaign = await campaignWorker.cancel(req.params.id);
     if (!campaign) return res.status(404).json({ error: 'Campanha não encontrada' });
     return res.json({ message: 'Cancelamento solicitado.', campaign });
@@ -432,7 +436,7 @@ app.get('/api/conversations', async (req: AuthRequest, res) => {
 
 app.get('/api/conversations/:id', async (req: AuthRequest, res) => {
   try {
-    const conv = await pgRepo.getConversation(req.params.id);
+    const conv = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
     if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
       return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
@@ -446,7 +450,7 @@ app.get('/api/conversations/:id', async (req: AuthRequest, res) => {
 app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const { agentId, agentName } = req.body;
-    const existing = await pgRepo.getConversation(req.params.id);
+    const existing = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
     const currentUser = req.auth!.user;
     if (!canAccessAssignedRecord(currentUser, existing.assignedAgentId)) {
@@ -458,7 +462,7 @@ app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write')
     const updated = await pgRepo.updateConversation(req.params.id, {
       assignedAgentId: agentId,
       assignedAgentName: agentName,
-    });
+    }, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
@@ -470,12 +474,12 @@ app.post('/api/conversations/:id/assign', requirePermission('contacts', 'write')
 app.post('/api/conversations/:id/status', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
     const { status } = req.body;
-    const existing = await pgRepo.getConversation(req.params.id);
+    const existing = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
     if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
       return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
     }
-    const updated = await pgRepo.updateConversation(req.params.id, { status });
+    const updated = await pgRepo.updateConversation(req.params.id, { status }, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
     if (status === 'closed') {
@@ -489,12 +493,12 @@ app.post('/api/conversations/:id/status', requirePermission('contacts', 'write')
 
 app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
-    const existing = await pgRepo.getConversation(req.params.id);
+    const existing = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!existing) return res.status(404).json({ error: 'Conversa não encontrada' });
     if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
       return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
     }
-    const updated = await pgRepo.updateConversation(req.params.id, { unreadCount: 0 });
+    const updated = await pgRepo.updateConversation(req.params.id, { unreadCount: 0 }, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Conversa não encontrada' });
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
@@ -505,12 +509,12 @@ app.post('/api/conversations/:id/read', requirePermission('contacts', 'write'), 
 
 app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
-    const conv = await pgRepo.getConversation(req.params.id);
+    const conv = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
     if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
       return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
     }
-    const updated = await pgRepo.updateConversation(req.params.id, { isFavorite: !conv.isFavorite });
+    const updated = await pgRepo.updateConversation(req.params.id, { isFavorite: !conv.isFavorite }, requestedProjectId(req));
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
   } catch (error: unknown) {
@@ -520,12 +524,12 @@ app.post('/api/conversations/:id/favorite', requirePermission('contacts', 'write
 
 app.post('/api/conversations/:id/archive', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
   try {
-    const conv = await pgRepo.getConversation(req.params.id);
+    const conv = await pgRepo.getConversation(req.params.id, requestedProjectId(req));
     if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
     if (!canAccessAssignedRecord(req.auth!.user, conv.assignedAgentId)) {
       return res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
     }
-    const updated = await pgRepo.updateConversation(req.params.id, { isArchived: !conv.isArchived });
+    const updated = await pgRepo.updateConversation(req.params.id, { isArchived: !conv.isArchived }, requestedProjectId(req));
     eventBus.broadcast('conversation.updated', updated);
     res.json(updated);
   } catch (error: unknown) {
@@ -586,7 +590,7 @@ app.post('/api/contacts', requirePermission('contacts', 'write'), async (req, re
 
 app.put('/api/contacts/:id', requirePermission('contacts', 'write'), async (req, res) => {
   try {
-    const updated = await pgRepo.updateContact(req.params.id, req.body);
+    const updated = await pgRepo.updateContact(req.params.id, req.body, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Contato não encontrado' });
     eventBus.broadcast('contact.updated', updated);
     res.json(updated);
@@ -597,7 +601,7 @@ app.put('/api/contacts/:id', requirePermission('contacts', 'write'), async (req,
 
 app.delete('/api/contacts/:id', requirePermission('contacts', 'write'), async (req, res) => {
   try {
-    const success = await pgRepo.deleteContact(req.params.id);
+    const success = await pgRepo.deleteContact(req.params.id, requestedProjectId(req));
     if (!success) return res.status(404).json({ error: 'Contato não encontrado' });
     res.json({ message: 'Contato excluído com sucesso' });
   } catch (error: unknown) {
@@ -608,13 +612,14 @@ app.delete('/api/contacts/:id', requirePermission('contacts', 'write'), async (r
 app.post('/api/contacts/import', requirePermission('contacts', 'write'), async (req, res) => {
   try {
     const { contacts } = req.body;
+    const projectId = requestedProjectId(req);
     if (!Array.isArray(contacts)) {
       return res.status(400).json({ error: 'Lista de contatos inválida' });
     }
     const created: any[] = [];
     for (const item of contacts) {
       if (item.name && item.phone) {
-        created.push(await pgRepo.createContact(item));
+        created.push(await pgRepo.createContact({ ...item, projectId }));
       }
     }
     await pgRepo.addLog('info', 'crm', `${created.length} contatos importados via CSV.`);
@@ -689,7 +694,7 @@ app.post('/api/leads', requirePermission('leads', 'write'), async (req: AuthRequ
 
 app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
-    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    const existing = (await pgRepo.getLeads(requestedProjectId(req))).find((lead) => lead.id === req.params.id);
     if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
     if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
       return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
@@ -697,7 +702,7 @@ app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthR
     if (req.auth!.user.role === 'agent' && req.body.assignedAgentId !== undefined && String(req.body.assignedAgentId) !== req.auth!.user.id) {
       return res.status(403).json({ error: 'Atendentes não podem transferir leads para outros usuários.' });
     }
-    const updated = await pgRepo.updateLead(req.params.id, req.body);
+    const updated = await pgRepo.updateLead(req.params.id, req.body, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Lead não encontrado' });
     eventBus.broadcast('lead.updated', updated);
     res.json(updated);
@@ -708,14 +713,14 @@ app.put('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthR
 
 app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
-    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    const existing = (await pgRepo.getLeads(requestedProjectId(req))).find((lead) => lead.id === req.params.id);
     if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
     if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
       return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
     }
     const { stageId } = req.body;
     if (!stageId) return res.status(400).json({ error: 'stageId é obrigatório' });
-    const lead = await pgRepo.moveLeadStage(req.params.id, stageId);
+    const lead = await pgRepo.moveLeadStage(req.params.id, stageId, requestedProjectId(req));
     if (!lead) return res.status(404).json({ error: 'Lead não encontrado' });
     eventBus.broadcast('lead.moved', lead);
     void crmOrchestrator.dispatchWebhooks('lead.moved', lead);
@@ -727,12 +732,12 @@ app.post('/api/leads/:id/move', requirePermission('leads', 'write'), async (req:
 
 app.delete('/api/leads/:id', requirePermission('leads', 'write'), async (req: AuthRequest, res) => {
   try {
-    const existing = (await pgRepo.getLeads()).find((lead) => lead.id === req.params.id);
+    const existing = (await pgRepo.getLeads(requestedProjectId(req))).find((lead) => lead.id === req.params.id);
     if (!existing) return res.status(404).json({ error: 'Lead não encontrado' });
     if (!canAccessAssignedRecord(req.auth!.user, existing.assignedAgentId)) {
       return res.status(403).json({ error: 'Este lead está atribuído a outro atendente.' });
     }
-    const success = await pgRepo.deleteLead(req.params.id);
+    const success = await pgRepo.deleteLead(req.params.id, requestedProjectId(req));
     if (!success) return res.status(404).json({ error: 'Lead não encontrado' });
     res.json({ message: 'Lead excluído com sucesso' });
   } catch (error: unknown) {
@@ -791,7 +796,7 @@ app.post('/api/automations', requirePermission('automations', 'write'), async (r
 
 app.put('/api/automations/:id', requirePermission('automations', 'write'), async (req, res) => {
   try {
-    const updated = await pgRepo.updateAutomation(req.params.id, req.body);
+    const updated = await pgRepo.updateAutomation(req.params.id, req.body, requestedProjectId(req));
     if (!updated) return res.status(404).json({ error: 'Regra de automação não encontrada' });
     res.json(updated);
   } catch (error: unknown) {
@@ -801,7 +806,7 @@ app.put('/api/automations/:id', requirePermission('automations', 'write'), async
 
 app.delete('/api/automations/:id', requirePermission('automations', 'write'), async (req, res) => {
   try {
-    const success = await pgRepo.deleteAutomation(req.params.id);
+    const success = await pgRepo.deleteAutomation(req.params.id, requestedProjectId(req));
     if (!success) return res.status(404).json({ error: 'Regra de automação não encontrada' });
     res.json({ message: 'Automação excluída com sucesso' });
   } catch (error: unknown) {
@@ -872,7 +877,7 @@ app.post('/api/webhooks', requirePermission('webhooks', 'write'), async (req, re
 
 app.delete('/api/webhooks/:id', requirePermission('webhooks', 'write'), async (req, res) => {
   try {
-    const success = await pgRepo.deleteWebhook(req.params.id);
+    const success = await pgRepo.deleteWebhook(req.params.id, requestedProjectId(req));
     if (!success) return res.status(404).json({ error: 'Webhook não encontrado' });
     res.json({ message: 'Webhook excluído com sucesso' });
   } catch (error: unknown) {

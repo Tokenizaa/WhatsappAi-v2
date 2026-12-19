@@ -461,6 +461,7 @@ export class PostgresRepository {
   async updateInstance(
     id: string,
     updates: Partial<WhatsAppInstance>,
+    projectId?: string,
   ): Promise<WhatsAppInstance | null> {
     try {
       const rows = await db
@@ -490,7 +491,7 @@ export class PostgresRepository {
           ...(updates.reconnectAttempt !== undefined ? { reconnectAttempt: updates.reconnectAttempt } : {}),
           updatedAt: new Date().toISOString(),
         })
-        .where(eq(instances.id, id))
+        .where(projectId ? and(eq(instances.id, id), eq(instances.projectId, projectId)) : eq(instances.id, id))
         .returning();
       return rows[0] ? mapInstanceRow(rows[0]) : null;
     } catch (error) {
@@ -498,11 +499,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteInstance(id: string): Promise<boolean> {
+  async deleteInstance(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(instances)
-        .where(eq(instances.id, id))
+        .where(projectId ? and(eq(instances.id, id), eq(instances.projectId, projectId)) : eq(instances.id, id))
         .returning({ id: instances.id });
       if (deleted.length > 0) {
         await this.addLog('info', 'baileys', `Instância removida: ${id}`);
@@ -576,7 +577,7 @@ export class PostgresRepository {
     }
   }
 
-  async updateContact(id: string, updates: Partial<Contact>): Promise<Contact | null> {
+  async updateContact(id: string, updates: Partial<Contact>, projectId?: string): Promise<Contact | null> {
     try {
       const rows = await db
         .update(contacts)
@@ -596,7 +597,7 @@ export class PostgresRepository {
           ...(updates.optInSource !== undefined ? { optInSource: updates.optInSource } : {}),
           ...(updates.lastInteractionAt !== undefined ? { lastInteractionAt: updates.lastInteractionAt } : {}),
         })
-        .where(eq(contacts.id, id))
+        .where(projectId ? and(eq(contacts.id, id), eq(contacts.projectId, projectId)) : eq(contacts.id, id))
         .returning();
       return rows[0] ? mapContactRow(rows[0]) : null;
     } catch (error) {
@@ -604,11 +605,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteContact(id: string): Promise<boolean> {
+  async deleteContact(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(contacts)
-        .where(eq(contacts.id, id))
+        .where(projectId ? and(eq(contacts.id, id), eq(contacts.projectId, projectId)) : eq(contacts.id, id))
         .returning({ id: contacts.id });
       return deleted.length > 0;
     } catch (error) {
@@ -617,6 +618,7 @@ export class PostgresRepository {
   }
 
   async findOrCreateContactByIdentity(params: {
+    projectId?: string;
     chatJid: string;
     senderPhone?: string;
     displayPhone: string;
@@ -624,6 +626,7 @@ export class PostgresRepository {
   }): Promise<Contact> {
     try {
       const { chatJid, senderPhone, displayPhone, pushName } = params;
+      const projectId = params.projectId || 'whatsbot';
       const candidatePhones = Array.from(
         new Set([senderPhone, displayPhone].filter((p): p is string => Boolean(p && p.trim()))),
       );
@@ -635,7 +638,7 @@ export class PostgresRepository {
       const matched = await db
         .select()
         .from(contacts)
-        .where(matchClauses.length === 1 ? matchClauses[0] : or(...matchClauses))
+        .where(and(eq(contacts.projectId, projectId), matchClauses.length === 1 ? matchClauses[0] : or(...matchClauses)))
         .limit(1);
 
       const existing = matched[0] ? mapContactRow(matched[0]) : undefined;
@@ -653,10 +656,11 @@ export class PostgresRepository {
         if (pushName && (existing.name === existing.phone || existing.name.startsWith('Contato '))) {
           updates.name = pushName;
         }
-        return (await this.updateContact(existing.id, updates)) || existing;
+        return (await this.updateContact(existing.id, updates, projectId)) || existing;
       }
 
       return await this.createContact({
+        projectId,
         name: pushName || `Contato ${displayPhone}`,
         phone: senderPhone || displayPhone,
         whatsappJid: chatJid,
@@ -759,6 +763,7 @@ export class PostgresRepository {
   async updateConversation(
     id: string,
     updates: Partial<Conversation>,
+    projectId?: string,
   ): Promise<Conversation | null> {
     try {
       const rows = await db
@@ -782,7 +787,7 @@ export class PostgresRepository {
           ...(updates.windowExpiresAt !== undefined ? { windowExpiresAt: updates.windowExpiresAt } : {}),
           ...(updates.isWindowOpen !== undefined ? { isWindowOpen: updates.isWindowOpen } : {}),
         })
-        .where(eq(conversations.id, id))
+        .where(projectId ? and(eq(conversations.id, id), eq(conversations.projectId, projectId)) : eq(conversations.id, id))
         .returning();
       return rows[0] ? mapConversationRow(rows[0]) : null;
     } catch (error) {
@@ -1221,7 +1226,7 @@ export class PostgresRepository {
     }
   }
 
-  async updateProduct(id: string, updates: Partial<ProductItem>): Promise<ProductItem | null> {
+  async updateProduct(id: string, updates: Partial<ProductItem>, projectId?: string): Promise<ProductItem | null> {
     try {
       const rows = await db
         .update(products)
@@ -1236,7 +1241,7 @@ export class PostgresRepository {
           ...(updates.category !== undefined ? { category: updates.category } : {}),
           ...(updates.retailerId !== undefined ? { retailerId: updates.retailerId } : {}),
         })
-        .where(eq(products.id, id))
+        .where(projectId ? and(eq(products.id, id), eq(products.projectId, projectId)) : eq(products.id, id))
         .returning();
       return rows[0] ? mapProductRow(rows[0]) : null;
     } catch (error) {
@@ -1244,11 +1249,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteProduct(id: string): Promise<boolean> {
+  async deleteProduct(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(products)
-        .where(eq(products.id, id))
+        .where(projectId ? and(eq(products.id, id), eq(products.projectId, projectId)) : eq(products.id, id))
         .returning({ id: products.id });
       return deleted.length > 0;
     } catch (error) {
@@ -1268,14 +1273,14 @@ export class PostgresRepository {
 
   async getCampaign(id: string): Promise<Campaign | null> {
     try {
-      const rows = await db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
+      const rows = await db.select().from(campaigns).where(projectId ? and(eq(campaigns.id, id), eq(campaigns.projectId, projectId)) : eq(campaigns.id, id)).limit(1);
       return rows[0] ? mapCampaignRow(rows[0]) : null;
     } catch (error) {
       wrapDbError('getCampaign failed', error);
     }
   }
 
-  async claimCampaign(id: string): Promise<Campaign | null> {
+  async claimCampaign(id: string, projectId?: string): Promise<Campaign | null> {
     try {
       const rows = await db
         .update(campaigns)
@@ -1291,7 +1296,7 @@ export class PostgresRepository {
     }
   }
 
-  async cancelStaleCampaign(id: string, cutoffIso: string): Promise<Campaign | null> {
+  async cancelStaleCampaign(id: string, cutoffIso: string, projectId?: string): Promise<Campaign | null> {
     try {
       const rows = await db
         .update(campaigns)
@@ -1479,7 +1484,7 @@ export class PostgresRepository {
     }
   }
 
-  async updateLead(id: string, updates: Partial<Lead>): Promise<Lead | null> {
+  async updateLead(id: string, updates: Partial<Lead>, projectId?: string): Promise<Lead | null> {
     try {
       const rows = await db
         .update(leads)
@@ -1503,7 +1508,7 @@ export class PostgresRepository {
           ...(updates.productName !== undefined ? { productName: updates.productName } : {}),
           updatedAt: new Date().toISOString(),
         })
-        .where(eq(leads.id, id))
+        .where(projectId ? and(eq(leads.id, id), eq(leads.projectId, projectId)) : eq(leads.id, id))
         .returning();
       return rows[0] ? mapLeadRow(rows[0]) : null;
     } catch (error) {
@@ -1511,9 +1516,9 @@ export class PostgresRepository {
     }
   }
 
-  async moveLeadStage(leadId: string, targetStageId: string): Promise<Lead | null> {
+  async moveLeadStage(leadId: string, targetStageId: string, projectId?: string): Promise<Lead | null> {
     try {
-      const existing = await this.getLead(leadId);
+      const existing = await this.getLead(leadId, projectId);
       if (!existing) return null;
       const now = new Date().toISOString();
       const rows = await db
@@ -1523,7 +1528,7 @@ export class PostgresRepository {
           updatedAt: now,
           lastInteractionAt: now,
         })
-        .where(eq(leads.id, leadId))
+        .where(projectId ? and(eq(leads.id, leadId), eq(leads.projectId, projectId)) : eq(leads.id, leadId))
         .returning();
       await this.addLog(
         'info',
@@ -1536,11 +1541,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteLead(id: string): Promise<boolean> {
+  async deleteLead(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(leads)
-        .where(eq(leads.id, id))
+        .where(projectId ? and(eq(leads.id, id), eq(leads.projectId, projectId)) : eq(leads.id, id))
         .returning({ id: leads.id });
       return deleted.length > 0;
     } catch (error) {
@@ -1615,6 +1620,7 @@ export class PostgresRepository {
   async updateAutomation(
     id: string,
     updates: Partial<AutomationRule>,
+    projectId?: string,
   ): Promise<AutomationRule | null> {
     try {
       const rows = await db
@@ -1630,7 +1636,7 @@ export class PostgresRepository {
           ...(updates.executionCount !== undefined ? { executionCount: updates.executionCount } : {}),
           ...(updates.lastExecutedAt !== undefined ? { lastExecutedAt: updates.lastExecutedAt } : {}),
         })
-        .where(eq(automations.id, id))
+        .where(projectId ? and(eq(automations.id, id), eq(automations.projectId, projectId)) : eq(automations.id, id))
         .returning();
       return rows[0] ? mapAutomationRow(rows[0]) : null;
     } catch (error) {
@@ -1638,11 +1644,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteAutomation(id: string): Promise<boolean> {
+  async deleteAutomation(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(automations)
-        .where(eq(automations.id, id))
+        .where(projectId ? and(eq(automations.id, id), eq(automations.projectId, projectId)) : eq(automations.id, id))
         .returning({ id: automations.id });
       return deleted.length > 0;
     } catch (error) {
@@ -1738,6 +1744,7 @@ export class PostgresRepository {
   async updateWebhook(
     id: string,
     updates: Partial<WebhookEndpoint>,
+    projectId?: string,
   ): Promise<WebhookEndpoint | null> {
     try {
       const rows = await db
@@ -1752,7 +1759,7 @@ export class PostgresRepository {
           ...(updates.lastDeliveryAt !== undefined ? { lastDeliveryAt: updates.lastDeliveryAt } : {}),
           ...(updates.failureCount !== undefined ? { failureCount: updates.failureCount } : {}),
         })
-        .where(eq(webhooks.id, id))
+        .where(projectId ? and(eq(webhooks.id, id), eq(webhooks.projectId, projectId)) : eq(webhooks.id, id))
         .returning();
       return rows[0] ? mapWebhookRow(rows[0]) : null;
     } catch (error) {
@@ -1760,11 +1767,11 @@ export class PostgresRepository {
     }
   }
 
-  async deleteWebhook(id: string): Promise<boolean> {
+  async deleteWebhook(id: string, projectId?: string): Promise<boolean> {
     try {
       const deleted = await db
         .delete(webhooks)
-        .where(eq(webhooks.id, id))
+        .where(projectId ? and(eq(webhooks.id, id), eq(webhooks.projectId, projectId)) : eq(webhooks.id, id))
         .returning({ id: webhooks.id });
       return deleted.length > 0;
     } catch (error) {
