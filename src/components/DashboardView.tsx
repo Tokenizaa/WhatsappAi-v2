@@ -88,7 +88,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Valor no funil',
       value: `R$ ${analytics.totalPipelineValue.toLocaleString('pt-BR')}`,
-      delta: `${analytics.totalLeads} leads ativos`,
+      delta: `${analytics.activeLeads} leads ativos`,
       accent: true,
     },
     {
