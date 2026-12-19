@@ -110,6 +110,7 @@ FROM (VALUES
   ('sales', 'wb-sales', 'sales', '["preço","preco","valor","comprar","contratar","orçamento","orcamento","plano","serviço","servico","agendar"]', 20),
   ('support', 'wb-support', 'support', '["problema","erro","não funciona","nao funciona","suporte","ajuda","reclamação","reclamacao","cancelar"]', 20)
 ) AS v(suffix, agent_id, channel_role, keywords, priority)
+WHERE TRUE
 ON CONFLICT (project_id, agent_id) DO NOTHING;
 
 WITH roles AS (
