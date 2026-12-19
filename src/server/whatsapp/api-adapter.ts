@@ -77,6 +77,34 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
     };
   };
 
+  // --- Customer-facing agent roster, isolated by project ---
+  router.get('/projects/:projectId/customer-agents', requirePermission('instances', 'read'), async (req, res) => {
+    try {
+      const project = (await db.getProjects()).find((item) => item.id === req.params.projectId);
+      if (!project) return res.status(404).json({ error: 'Projeto não encontrado' });
+      res.json(await db.getWhatsAppProjectAgentConfigs(req.params.projectId));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao listar agentes do projeto' });
+    }
+  });
+
+  router.put('/projects/:projectId/customer-agents/:agentId', requirePermission('instances', 'write'), async (req: AuthRequest, res) => {
+    try {
+      const project = (await db.getProjects()).find((item) => item.id === req.params.projectId);
+      if (!project) return res.status(404).json({ error: 'Projeto não encontrado' });
+      const allowedRoles = ['frontdesk', 'sales', 'support', 'specialist'];
+      if (req.body?.channelRole !== undefined && !allowedRoles.includes(req.body.channelRole)) return res.status(400).json({ error: 'channelRole inválido' });
+      const keywords = Array.isArray(req.body?.intentKeywords) ? req.body.intentKeywords.filter((value: unknown) => typeof value === 'string').map((value: string) => value.trim()).filter(Boolean) : undefined;
+      await db.updateWhatsAppProjectAgent(req.params.projectId, req.params.agentId, {
+        enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+        channelRole: req.body?.channelRole, intentKeywords: keywords,
+        priority: Number.isFinite(Number(req.body?.priority)) ? Number(req.body.priority) : undefined,
+      });
+      res.json({ message: 'Configuração do agente atualizada', agents: await db.getWhatsAppProjectAgentConfigs(req.params.projectId) });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao atualizar agente do projeto' });
+    }
+  });
   // --- Project bindings for the shared WhatsApp channel ---
   router.get('/instances/:id/projects', requirePermission('instances', 'read'), async (req, res) => {
     try {

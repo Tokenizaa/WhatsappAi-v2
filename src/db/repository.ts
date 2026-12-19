@@ -542,6 +542,33 @@ export class PostgresRepository {
       channelRole: role.role, enabled: true, intentKeywords: role.keywords, priority: role.priority,
     }))).onConflictDoNothing();
   }
+
+  async getWhatsAppProjectAgentConfigs(projectId: string): Promise<Array<{ id: string; agentId: string; name: string; title: string; channelRole: string; enabled: boolean; intentKeywords: string[]; priority: number }>> {
+    try {
+      const rows = await db.select({ id: whatsappProjectAgents.id, agentId: whatsbotAgents.id, name: whatsbotAgents.name, title: whatsbotAgents.title, channelRole: whatsappProjectAgents.channelRole, enabled: whatsappProjectAgents.enabled, intentKeywords: whatsappProjectAgents.intentKeywords, priority: whatsappProjectAgents.priority })
+        .from(whatsappProjectAgents).innerJoin(whatsbotAgents, eq(whatsbotAgents.id, whatsappProjectAgents.agentId))
+        .where(and(eq(whatsappProjectAgents.projectId, projectId), eq(whatsbotAgents.projectId, projectId)))
+        .orderBy(whatsappProjectAgents.priority);
+      return rows.map((row) => ({ ...row, intentKeywords: row.intentKeywords || [] }));
+    } catch (error) {
+      wrapDbError('getWhatsAppProjectAgentConfigs failed', error);
+    }
+  }
+
+  async updateWhatsAppProjectAgent(projectId: string, agentId: string, data: { enabled?: boolean; channelRole?: string; intentKeywords?: string[]; priority?: number }): Promise<void> {
+    try {
+      const rows = await db.update(whatsappProjectAgents).set({
+        ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
+        ...(data.channelRole ? { channelRole: data.channelRole } : {}),
+        ...(data.intentKeywords ? { intentKeywords: data.intentKeywords } : {}),
+        ...(data.priority !== undefined ? { priority: data.priority } : {}),
+      }).where(and(eq(whatsappProjectAgents.projectId, projectId), eq(whatsappProjectAgents.agentId, agentId))).returning({ id: whatsappProjectAgents.id });
+      if (!rows.length) throw new DomainValidationError('Agente não está configurado neste projeto.');
+    } catch (error) {
+      if (error instanceof DomainValidationError) throw error;
+      wrapDbError('updateWhatsAppProjectAgent failed', error);
+    }
+  }
   async ping(): Promise<void> {
     try {
       await db.execute(sql`SELECT 1`);

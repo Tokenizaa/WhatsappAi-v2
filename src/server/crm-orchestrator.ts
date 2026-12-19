@@ -350,6 +350,12 @@ export class CrmOrchestrator {
     ]);
     const activeContextProjectId = savedProjectSession || await this.database.findConversationProjectByTarget(params.instanceId, params.chatJid);
     const globalMention = resolveInboundProject({ message: params.content, projects: allActiveProjects });
+    if (globalMention.reason === 'ambiguous') {
+      await this.database.setWhatsAppProjectSession({ instanceId: params.instanceId, senderJid: params.chatJid, projectId: null, state: 'needs_project', lastIntent: params.content });
+      const clarification = 'Não consegui identificar com segurança qual projeto você deseja. ' + buildProjectSelectionMessage(globalMention.candidates);
+      await this.provider.sendMessage({ instanceId: params.instanceId, to: params.chatJid, type: 'text', text: clarification }).catch(() => undefined);
+      return null;
+    }
     if (globalMention.reason === 'explicit_project' && !projects.some((project) => project.id === globalMention.project?.id)) {
       await this.database.setWhatsAppProjectSession({ instanceId: params.instanceId, senderJid: params.chatJid, projectId: null, state: 'needs_project', lastIntent: params.content });
       const unavailable = 'Esse projeto ainda não está habilitado nesta conexão do WhatsApp. ' + buildProjectSelectionMessage(projects);
