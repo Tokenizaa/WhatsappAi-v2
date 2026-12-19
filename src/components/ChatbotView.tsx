@@ -16,15 +16,6 @@ import {
 import { ChatbotConfig } from '../types';
 import { api } from '../services/api';
 
-interface ProjectChannelBinding {
-  projectId: string;
-  enabled: boolean;
-  isDefault: boolean;
-  routingAliases: string[];
-  routingKeywords: string[];
-  routingPriority: number;
-}
-
 interface ChannelDraft {
   enabled: boolean;
   aliases: string;
