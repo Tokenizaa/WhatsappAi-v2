@@ -28,7 +28,8 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
       res.status(400).json({ error: 'conversationId é obrigatório para enviar mensagens em um atendimento.' });
       return false;
     }
-    const conversation = await db.getConversation(conversationId);
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : typeof req.body?.projectId === 'string' ? req.body.projectId : 'whatsbot';
+    const conversation = await db.getConversation(conversationId, projectId);
     if (!conversation) {
       res.status(404).json({ error: 'Conversa não encontrada.' });
       return false;

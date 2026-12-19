@@ -19,7 +19,11 @@ BEGIN
   FOREACH t IN ARRAY ARRAY[
     'instances','contacts','conversations','messages','pipelines','leads',
     'automations','chatbot_configs','webhooks','webhook_logs','products',
-    'campaigns','wa_provider_messages','wa_auth_states','wa_media_files'
+    'campaigns','wa_provider_messages','wa_auth_states','wa_media_files',
+    'whatsbot_agents','whatsbot_agent_tasks','whatsbot_agent_runs','whatsbot_agent_approvals',
+    'whatsbot_agent_activity','whatsbot_agent_documents','whatsbot_agent_skills',
+    'whatsbot_agent_skill_bindings','whatsbot_agent_memory','whatsbot_agent_task_dependencies',
+    'whatsbot_agent_task_comments','whatsbot_agent_deliverables'
   ] LOOP
     EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS project_id TEXT', t);
     EXECUTE format('UPDATE public.%I SET project_id = ''whatsbot'' WHERE project_id IS NULL', t);

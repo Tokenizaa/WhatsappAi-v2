@@ -262,6 +262,7 @@ function mapLeadRow(row: typeof leads.$inferSelect): Lead {
 function mapAutomationRow(row: typeof automations.$inferSelect): AutomationRule {
   return {
     id: row.id,
+    projectId: row.projectId,
     title: row.title,
     description: row.description,
     isActive: row.isActive,
@@ -283,6 +284,7 @@ function maskWebhookSecret(secret: string): string {
 function mapWebhookRow(row: typeof webhooks.$inferSelect, maskSecret = true): WebhookEndpoint {
   return {
     id: row.id,
+    projectId: row.projectId,
     url: row.url,
     description: row.description,
     events: Array.isArray(row.events) ? row.events : ['*'],
