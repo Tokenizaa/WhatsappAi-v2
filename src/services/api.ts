@@ -566,10 +566,14 @@ export const api = {
   async getDbMigrations(): Promise<any> {
     return apiFetch('/api/admin/db/migrations');
   },
-  async generateDbMigrationPlan(): Promise<any> {
-    return apiFetch('/api/admin/db/migrations/plan', { method: 'POST' });
+  async generateDbMigrationPlan(selectedMigrationNames: string[]): Promise<any> {
+    return apiFetch('/api/admin/db/migrations/plan', {
+      method: 'POST',
+      body: JSON.stringify({ selectedMigrationNames }),
+    });
   },
   async applyDbMigrations(payload: {
+    selectedMigrationNames: string[];
     backupConfirmed: boolean;
     backupRef?: string;
     confirmProduction?: boolean;
