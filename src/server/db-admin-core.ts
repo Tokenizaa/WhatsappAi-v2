@@ -406,6 +406,40 @@ export function extractSqlImpact(sql: string): SqlImpactAnalysis {
   };
 }
 
+/**
+ * Selects a contiguous prefix of pending migrations.
+ *
+ * SQL migrations are an ordered history, not independent checkboxes. A later
+ * migration may depend on every earlier pending migration, so the API only
+ * accepts the first N pending files in their canonical order.
+ */
+export function selectPendingMigrationPrefix<T extends { name: string }>(
+  pending: T[],
+  requestedNames?: string[],
+): T[] {
+  if (requestedNames === undefined) return pending;
+
+  const names = requestedNames.map((name) => String(name).trim());
+  if (names.length === 0) {
+    throw new Error('Selecione ao menos uma migração pendente.');
+  }
+  if (names.some((name) => !name) || new Set(names).size !== names.length) {
+    throw new Error('A seleção de migrações contém nomes vazios ou duplicados.');
+  }
+  if (names.length > pending.length) {
+    throw new Error('A seleção contém migrações que não estão pendentes.');
+  }
+
+  const requiredPrefix = pending.slice(0, names.length).map((migration) => migration.name);
+  if (requiredPrefix.some((name, index) => name !== names[index])) {
+    throw new Error(
+      'Seleção fora de ordem: inclua todas as migrações pendentes anteriores à última selecionada.',
+    );
+  }
+
+  return pending.slice(0, names.length);
+}
+
 export function validateMigrationLedger(
   localMigrations: LocalMigrationFile[],
   appliedRows: AppliedMigrationRow[],
