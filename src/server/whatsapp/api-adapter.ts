@@ -20,11 +20,35 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
   const ensureRecipientAccess = async (
     req: AuthRequest,
     res: Response,
+    conversationId: string,
     instanceId: string,
     recipient: string
   ): Promise<boolean> => {
-    const conversation = await db.findConversationByTarget(instanceId, recipient);
-    if (conversation && req.auth?.user && !canAccessAssignedRecord(req.auth.user, conversation.assignedAgentId)) {
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId é obrigatório para enviar mensagens em um atendimento.' });
+      return false;
+    }
+    const conversation = await db.getConversation(conversationId);
+    if (!conversation) {
+      res.status(404).json({ error: 'Conversa não encontrada.' });
+      return false;
+    }
+    if (conversation.instanceId !== instanceId) {
+      res.status(409).json({ error: 'A instância informada não pertence a esta conversa. Atualize o atendimento antes de enviar.' });
+      return false;
+    }
+    const expectedRecipient = conversation.whatsappJid || conversation.contactPhone;
+    const normalizeDigits = (value: string) => value.replace(/\\D/g, '');
+    const sameRecipient = expectedRecipient === recipient || (
+      !expectedRecipient.includes('@') && !expectedRecipient.startsWith('LID:') &&
+      !recipient.includes('@') && !recipient.startsWith('LID:') &&
+      normalizeDigits(expectedRecipient) === normalizeDigits(recipient)
+    );
+    if (!sameRecipient) {
+      res.status(409).json({ error: 'O destinatário informado não corresponde ao contato desta conversa.' });
+      return false;
+    }
+    if (req.auth?.user && !canAccessAssignedRecord(req.auth.user, conversation.assignedAgentId)) {
       res.status(403).json({ error: 'Esta conversa está atribuída a outro atendente.' });
       return false;
     }
@@ -227,12 +251,12 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
   // --- Messages (Baileys) ---
   router.post('/messages/send', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
-      const { instanceId, to, text, content, type, mediaUrl, fileName } = req.body;
+      const { conversationId, instanceId, to, text, content, type, mediaUrl, fileName } = req.body;
       const messageContent = text || content;
       if (!instanceId || !to || (!messageContent && !mediaUrl)) {
         return res.status(400).json({ error: 'Campos instanceId, to e text/mediaUrl são obrigatórios' });
       }
-      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
+      if (!(await ensureRecipientAccess(req, res, conversationId, instanceId, to))) return;
       const msg = await provider.sendMessage({
         instanceId,
         to,
@@ -262,11 +286,11 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.post('/messages/send-product', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
-      const { instanceId, to, productId } = req.body;
+      const { conversationId, instanceId, to, productId } = req.body;
       if (!instanceId || !to || !productId) {
         return res.status(400).json({ error: 'instanceId, to e productId são obrigatórios' });
       }
-      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
+      if (!(await ensureRecipientAccess(req, res, conversationId, instanceId, to))) return;
       const prod = await db.getProduct(productId);
       if (!prod) {
         return res.status(404).json({ error: 'Produto não encontrado no catálogo' });
@@ -306,11 +330,11 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
 
   router.post('/messages/send-interactive', requirePermission('contacts', 'write'), async (req: AuthRequest, res) => {
     try {
-      const { instanceId, to, interactiveData } = req.body;
+      const { conversationId, instanceId, to, interactiveData } = req.body;
       if (!instanceId || !to || !interactiveData) {
         return res.status(400).json({ error: 'instanceId, to e interactiveData são obrigatórios' });
       }
-      if (!(await ensureRecipientAccess(req, res, instanceId, to))) return;
+      if (!(await ensureRecipientAccess(req, res, conversationId, instanceId, to))) return;
       const msg = await provider.sendMessage({
         instanceId,
         to,
