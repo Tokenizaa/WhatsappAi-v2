@@ -116,15 +116,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [initialPhone, conversations, onInitialPhoneHandled]);
 
   const currentConv = conversations.find(c => c.id === selectedConvId);
-  const currentContact = contacts.find(c => c.whatsappJid === currentConv?.whatsappJid || c.phone === currentConv?.contactPhone);
-  const currentLead = leads.find(l => l.contactPhone === currentConv?.contactPhone);
-  const explicitConvInstance = currentConv?.instanceId
+  const currentContact = currentConv?.contactId
+    ? contacts.find(c => c.id === currentConv.contactId)
+    : undefined;
+  const currentLead = currentContact
+    ? leads.find(l => l.contactId === currentContact.id)
+    : undefined;
+  // A conversation must only use the WhatsApp instance that owns it.
+  // Never silently fall back to another connected number.
+  const currentInstance = currentConv?.instanceId
     ? instances.find(i => i.id === currentConv.instanceId)
     : undefined;
-  const currentInstance =
-    explicitConvInstance ||
-    instances.find(i => i.status === 'connected') ||
-    instances[0];
 
   useEffect(() => {
     if (!selectedConvId) return;
@@ -132,6 +134,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const convChanged = prevConvIdRef.current !== selectedConvId;
     prevConvIdRef.current = selectedConvId;
 
+    if (convChanged) {
+      setMessages([]);
+      prevMessageCountRef.current = 0;
+      setErrorMessage(null);
+    }
     api.getMessages(selectedConvId).then(msgs => {
       if (!active) return;
       const shouldScroll = convChanged || msgs.length > prevMessageCountRef.current;
@@ -140,13 +147,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       if (shouldScroll) {
         scrollToBottom();
       }
-    }).catch(() => undefined);
+    }).catch((err: unknown) => {
+      if (!active) return;
+      setMessages([]);
+      setErrorMessage(err instanceof Error ? `Não foi possível carregar as mensagens: ${err.message}` : 'Não foi possível carregar as mensagens. Tente novamente.');
+    });
 
     if ((currentConv?.unreadCount || 0) > 0) {
       api.markConversationRead(selectedConvId).catch(() => undefined);
-    }
-    if (convChanged) {
-      setErrorMessage(null);
     }
     return () => {
       active = false;
@@ -176,6 +184,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const newMsg = await api.sendMessage({
         instanceId: currentInstance.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         text: text.trim(),
         type: 'text'
@@ -209,6 +220,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const newMsg = await api.sendMessage({
         instanceId: currentInstance.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         text: mediaCaption.trim(),
         type: mediaType,
@@ -239,6 +253,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const newMsg = await api.sendProduct({
         instanceId: currentInstance.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         productId: prod.id
       });
@@ -260,6 +277,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const newMsg = await api.sendInteractive({
         instanceId: currentInstance.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
+        conversationId: currentConv.id,
         to: currentConv.whatsappJid || currentConv.contactPhone,
         interactiveData: {
           type: 'buttons',
