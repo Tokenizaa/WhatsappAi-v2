@@ -66,6 +66,15 @@ const DEFAULT_MAX_TOOL_TURNS = 10;
 
 const inFlightTaskLocks = new Set<string>();
 
+/** True when the provider returned function calls that still require execution. */
+export function hasPendingFunctionCalls(interaction: unknown): boolean {
+  if (!interaction || typeof interaction !== 'object') return false;
+  const steps = (interaction as { steps?: unknown }).steps;
+  return Array.isArray(steps) && steps.some(
+    (step) => !!step && typeof step === 'object' && (step as { type?: unknown }).type === 'function_call',
+  );
+}
+
 /**
  * Default Gemini tool-calling runner using `@google/genai` Interactions API (`ai.interactions.create`).
  */
@@ -155,6 +164,12 @@ export function createGeminiAgentRunner(apiKey: string | undefined): AgentModelR
       addUsage(interaction.usage);
       const nextText = extractText(interaction);
       if (nextText) finalText = nextText;
+    }
+
+    // Never report success while the model still has unexecuted tool calls.
+    // This happens when maxTurns is exhausted on a response containing function_call steps.
+    if (hasPendingFunctionCalls(interaction)) {
+      throw new Error(`Limite de ${req.maxTurns} turnos de ferramentas atingido com chamadas ainda pendentes.`);
     }
 
     if (totalTokens === 0 && (inputTokens > 0 || outputTokens > 0)) {
@@ -378,7 +393,10 @@ export async function executeAgentTask(opts: ExecuteAgentTaskOptions): Promise<E
            next_retry_at = NULL,
            updated_at = NOW()
        WHERE id = $1 AND project_id = $2
-         AND status IN ('todo', 'queued', 'in_progress')
+         AND (
+           status IN ('todo', 'queued')
+           OR (status = 'in_progress' AND wake_requested_at IS NOT NULL)
+         )
          AND NOT EXISTS (
            SELECT 1 FROM public.whatsbot_agent_runs r
            WHERE r.task_id = $1 AND r.status = 'running'
