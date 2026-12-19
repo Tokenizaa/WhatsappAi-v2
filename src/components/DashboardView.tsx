@@ -12,6 +12,8 @@ interface DashboardViewProps {
   agentTasks: any[];
   agentApprovals: any[];
   agentRuns: any[];
+  agentDataStatus: Record<string, { status: 'loading' | 'success' | 'error'; error?: string }>;
+  onRefreshAgents: () => void;
   onNavigate: (tab: ActiveTab) => void;
 }
 
@@ -35,6 +37,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   agentTasks,
   agentApprovals,
   agentRuns,
+  agentDataStatus,
+  onRefreshAgents,
   onNavigate,
 }) => {
   const [series, setSeries] = useState<ChartSeries>('both');
@@ -181,78 +185,73 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ))}
         </section>
 
-        {/* Agent orchestration — operational visibility, not a second agent directory */}
+        {/* Agent orchestration — operational visibility with explicit source states */}
         <section className="bg-[#111113] border border-zinc-800 rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-sm font-semibold text-zinc-100">Agentes e orquestração</h2>
               <p className="text-xs text-zinc-500 mt-0.5">Estado operacional da equipe de IA, delegações e decisões pendentes</p>
             </div>
-            <button type="button" onClick={() => onNavigate('agents')} className="text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1">
-              Abrir central de agentes <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={onRefreshAgents} className="text-xs text-zinc-400 hover:text-white">Atualizar dados</button>
+              <button type="button" onClick={() => onNavigate('agents')} className="text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1">
+                Abrir central de agentes <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {[
-              { label: 'Agentes ativos', value: agents.filter((a) => a.status === 'active').length, detail: agents.length ? `de ${agents.length} cadastrados` : 'Nenhum agente carregado' },
-              { label: 'Em execução', value: agentTasks.filter((t) => ['in_progress', 'running'].includes(t.status)).length, detail: 'Tarefas em andamento' },
-              { label: 'Aguardando revisão', value: agentTasks.filter((t) => t.status === 'review').length, detail: 'Entregas para validar' },
-              { label: 'Bloqueadas', value: agentTasks.filter((t) => t.status === 'blocked').length, detail: 'Exigem tratamento' },
-              { label: 'Aprovações pendentes', value: agentApprovals.filter((a) => a.status === 'pending').length, detail: 'Decisões do fundador' },
-            ].map((item) => (
-              <div key={item.label} className="rounded-lg border border-zinc-800 bg-[#09090B] p-3 min-w-0">
-                <div className="text-[11px] text-zinc-500">{item.label}</div>
-                <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-zinc-100">{item.value}</div>
-                <div className="mt-0.5 text-[10px] text-zinc-600 truncate">{item.detail}</div>
-              </div>
-            ))}
+              { key: 'agents', label: 'Agentes ativos', value: agents.filter((a) => a.status === 'active').length, detail: agents.length ? `de ${agents.length} cadastrados` : 'Nenhum agente cadastrado' },
+              { key: 'tasks', label: 'Em execução', value: agentTasks.filter((t) => ['in_progress', 'running'].includes(t.status)).length, detail: 'Tarefas em andamento' },
+              { key: 'tasks', label: 'Aguardando revisão', value: agentTasks.filter((t) => t.status === 'review').length, detail: 'Entregas para validar' },
+              { key: 'tasks', label: 'Bloqueadas', value: agentTasks.filter((t) => t.status === 'blocked').length, detail: 'Exigem tratamento' },
+              { key: 'approvals', label: 'Aprovações pendentes', value: agentApprovals.filter((a) => a.status === 'pending').length, detail: 'Decisões do fundador' },
+            ].map((item, index) => {
+              const source = agentDataStatus[item.key];
+              const loading = !source || source.status === 'loading';
+              const failed = source?.status === 'error';
+              return (
+                <div key={item.label} className="rounded-lg border border-zinc-800 bg-[#09090B] p-3 min-w-0">
+                  <div className="text-[11px] text-zinc-500">{item.label}</div>
+                  <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-zinc-100">{loading ? '…' : failed ? '—' : item.value}</div>
+                  <div className={`mt-0.5 text-[10px] truncate ${failed ? 'text-rose-300' : 'text-zinc-600'}`}>{loading ? 'Carregando…' : failed ? 'Falha ao consultar fonte' : item.detail}</div>
+                </div>
+              );
+            })}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg border border-zinc-800 p-4">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="text-xs font-semibold text-zinc-200">Fila de trabalho</h3>
-                <span className="text-[10px] text-zinc-500">{agentTasks.length} tarefas registradas</span>
+                <span className="text-[10px] text-zinc-500">{agentDataStatus.tasks?.status === 'success' ? `${agentTasks.length} tarefas registradas` : agentDataStatus.tasks?.status === 'loading' ? 'Carregando…' : 'Fonte indisponível'}</span>
               </div>
-              {agentTasks.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-3">Nenhuma tarefa de agente registrada.</p>
-              ) : (
-                <div className="space-y-2">
+              {agentDataStatus.tasks?.status === 'loading' ? <p className="text-xs text-zinc-500 py-3">Carregando tarefas…</p>
+                : agentDataStatus.tasks?.status === 'error' ? <div className="text-xs text-rose-300 py-2"><p>Não foi possível consultar a fila de trabalho.</p><p className="mt-1 text-[11px] text-rose-200/80 break-words">{agentDataStatus.tasks.error}</p></div>
+                : agentTasks.length === 0 ? <p className="text-xs text-zinc-500 py-3">Nenhuma tarefa de agente registrada.</p>
+                : <div className="space-y-2">
                   {agentTasks.filter((t) => !['done', 'cancelled'].includes(t.status)).slice(0, 4).map((task) => (
                     <div key={task.id} className="flex items-start justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="text-zinc-200 truncate">{task.title}</div>
-                        <div className="text-[10px] text-zinc-500 mt-0.5">{task.agent_title || 'Agente não identificado'}</div>
-                      </div>
+                      <div className="min-w-0"><div className="text-zinc-200 truncate">{task.title}</div><div className="text-[10px] text-zinc-500 mt-0.5">{task.agent_title || 'Agente não identificado'}</div></div>
                       <span className={`shrink-0 rounded-md px-2 py-1 text-[10px] ${task.status === 'blocked' ? 'bg-rose-950 text-rose-300' : task.status === 'review' || task.status === 'awaiting_approval' ? 'bg-amber-950 text-amber-300' : 'bg-zinc-800 text-zinc-300'}`}>{task.status}</span>
                     </div>
                   ))}
                   {agentTasks.every((t) => ['done', 'cancelled'].includes(t.status)) && <p className="text-xs text-zinc-500">Não há tarefas em aberto.</p>}
-                </div>
-              )}
+                </div>}
             </div>
             <div className="rounded-lg border border-zinc-800 p-4">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-xs font-semibold text-zinc-200">Execuções recentes</h3>
-                <span className="text-[10px] text-zinc-500">{agentRuns.length} execuções carregadas</span>
-              </div>
-              {agentRuns.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-3">Nenhuma execução registrada até o momento.</p>
-              ) : (
-                <div className="space-y-2">
-                  {agentRuns.slice(0, 4).map((run) => (
-                    <div key={run.id} className="flex items-start justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="text-zinc-200 truncate">{run.task_title || 'Execução sem tarefa'}</div>
-                        <div className="text-[10px] text-zinc-500 mt-0.5">{run.agent_title || 'Agente'} · {run.model || 'Modelo não informado'}</div>
-                      </div>
-                      <span className="shrink-0 text-[10px] text-zinc-400">{run.status}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-2 mb-3"><h3 className="text-xs font-semibold text-zinc-200">Execuções recentes</h3><span className="text-[10px] text-zinc-500">{agentDataStatus.runs?.status === 'success' ? `${agentRuns.length} execuções carregadas` : agentDataStatus.runs?.status === 'loading' ? 'Carregando…' : 'Fonte indisponível'}</span></div>
+              {agentDataStatus.runs?.status === 'loading' ? <p className="text-xs text-zinc-500 py-3">Carregando execuções…</p>
+                : agentDataStatus.runs?.status === 'error' ? <div className="text-xs text-rose-300 py-2"><p>Não foi possível consultar as execuções.</p><p className="mt-1 text-[11px] text-rose-200/80 break-words">{agentDataStatus.runs.error}</p></div>
+                : agentRuns.length === 0 ? <p className="text-xs text-zinc-500 py-3">Nenhuma execução registrada até o momento.</p>
+                : <div className="space-y-2">{agentRuns.slice(0, 4).map((run) => <div key={run.id} className="flex items-start justify-between gap-3 text-xs"><div className="min-w-0"><div className="text-zinc-200 truncate">{run.task_title || 'Execução sem tarefa'}</div><div className="text-[10px] text-zinc-500 mt-0.5">{run.agent_title || 'Agente'} · {run.model || 'Modelo não informado'}</div></div><span className="shrink-0 text-[10px] text-zinc-400">{run.status}</span></div>)}</div>}
             </div>
           </div>
-          {agents.length === 0 && <p className="text-[11px] text-amber-300">Os dados da central de agentes não foram carregados. Verifique permissões, API e migrações; os números acima não representam uma confirmação de que não existam agentes.</p>}
+          {Object.entries(agentDataStatus).some(([, source]) => source.status === 'error') && (
+            <div role="status" className="rounded-lg border border-rose-900/60 bg-rose-950/20 p-3 text-[11px] text-rose-200 space-y-1">
+              <p className="font-medium">Uma ou mais fontes da central de agentes falharam. Os indicadores afetados foram ocultados para não apresentar falhas como valores zero.</p>
+              {Object.entries(agentDataStatus).filter(([, source]) => source.status === 'error').map(([key, source]) => <p key={key} className="break-words">{key}: {source.error}</p>)}
+            </div>
+          )}
         </section>
 
         {/* Main Analytics Split */}
