@@ -50,6 +50,18 @@ export const whatsappProjectChannels = pgTable('whatsapp_project_channels', {
   instanceEnabledIdx: index('whatsapp_project_channels_instance_enabled_idx').on(table.instanceId, table.enabled, table.routingPriority),
   projectEnabledIdx: index('whatsapp_project_channels_project_enabled_idx').on(table.projectId, table.enabled),
 }));
+export const whatsappProjectSessions = pgTable('whatsapp_project_sessions', {
+  id: serial('id').primaryKey(),
+  instanceId: text('instance_id').notNull(),
+  senderJid: text('sender_jid').notNull(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+  state: text('state').notNull().default('needs_project'),
+  lastIntent: text('last_intent').notNull().default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  senderSessionUnique: uniqueIndex('whatsapp_project_sessions_instance_sender_uidx').on(table.instanceId, table.senderJid),
+  projectStateIdx: index('whatsapp_project_sessions_project_state_idx').on(table.projectId, table.state),
+}));
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),

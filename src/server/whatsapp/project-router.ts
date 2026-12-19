@@ -35,12 +35,15 @@ export function resolveInboundProject(params: { message: string; projects: Proje
 }
 
 export function buildProjectSelectionMessage(projects: Project[]): string {
-  const choices = projects.filter((project) => project.status === 'active').map((project) => '• ' + project.name).join('\n');
+  const activeProjects = projects.filter((project) => project.status === 'active');
+  const choices = activeProjects.map((project) => '• ' + project.name).join('\n');
   return [
-    'Olá! Para direcionar seu atendimento à equipe correta, me diga sobre qual projeto deseja falar:',
+    activeProjects.length
+      ? 'Olá! Para direcionar seu atendimento à equipe correta, me diga sobre qual projeto deseja falar:'
+      : 'Esta conexão ainda não possui projetos habilitados para atendimento. A equipe precisa configurar o canal antes de continuar.',
     choices,
     '',
     'Cada projeto possui equipe, informações e histórico próprios. Por segurança, não vou misturar os atendimentos.',
-    'Escreva o nome do projeto para continuar.'
+    ...(activeProjects.length ? ['Escreva o nome do projeto para continuar.'] : [])
   ].join('\n');
 }

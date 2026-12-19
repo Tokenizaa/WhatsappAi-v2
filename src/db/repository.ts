@@ -29,6 +29,7 @@ import {
   webhookLogs,
   webhooks,
   whatsappProjectChannels,
+  whatsappProjectSessions,
 } from './schema.ts';
 import { listSystemUsers } from './users.ts';
 import { generateApiKeyPair } from '../server/auth-helpers.ts';
@@ -404,6 +405,31 @@ export class PostgresRepository {
     });
   }
 
+
+  async getWhatsAppProjectSession(instanceId: string, senderJid: string): Promise<string | null> {
+    try {
+      const rows = await db.select({ projectId: whatsappProjectSessions.projectId, state: whatsappProjectSessions.state })
+        .from(whatsappProjectSessions)
+        .where(and(eq(whatsappProjectSessions.instanceId, instanceId), eq(whatsappProjectSessions.senderJid, senderJid))).limit(1);
+      return rows[0]?.state === 'active' ? rows[0].projectId : null;
+    } catch (error) {
+      wrapDbError('getWhatsAppProjectSession failed', error);
+    }
+  }
+
+  async setWhatsAppProjectSession(data: { instanceId: string; senderJid: string; projectId: string | null; state: 'needs_project' | 'active' | 'switch_pending'; lastIntent?: string }): Promise<void> {
+    try {
+      await db.insert(whatsappProjectSessions).values({
+        instanceId: data.instanceId, senderJid: data.senderJid, projectId: data.projectId,
+        state: data.state, lastIntent: data.lastIntent || '', updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [whatsappProjectSessions.instanceId, whatsappProjectSessions.senderJid],
+        set: { projectId: data.projectId, state: data.state, lastIntent: data.lastIntent || '', updatedAt: new Date() },
+      });
+    } catch (error) {
+      wrapDbError('setWhatsAppProjectSession failed', error);
+    }
+  }
   async upsertWhatsAppProjectChannel(data: { instanceId: string; projectId: string; enabled?: boolean; isDefault?: boolean; routingAliases?: string[]; routingKeywords?: string[]; routingPriority?: number }): Promise<void> {
     try {
       await db.insert(whatsappProjectChannels).values({

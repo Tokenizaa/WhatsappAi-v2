@@ -343,10 +343,9 @@ export class CrmOrchestrator {
     fileName?: string;
     timestamp?: string;
   }): Promise<ChatMessage | null> {
-    const projects = await this.database.getProjectsForWhatsAppInstance(params.instanceId);
-    const activeContextProjectId = await this.database.findConversationProjectByTarget(params.instanceId, params.chatJid);
-    const routing = resolveInboundProject({ message: params.content, projects, activeProjectId: activeContextProjectId });
+    const [projects, allActiveProjects, savedProjectSession] = await Promise.all([,      this.database.getProjectsForWhatsAppInstance(params.instanceId),,      this.database.getProjects(),,      this.database.getWhatsAppProjectSession(params.instanceId, params.chatJid),,    ]);,    const activeContextProjectId = savedProjectSession || await this.database.findConversationProjectByTarget(params.instanceId, params.chatJid);,    const globalMention = resolveInboundProject({ message: params.content, projects: allActiveProjects });,    if (globalMention.reason === 'explicit_project' && !projects.some((project) => project.id === globalMention.project?.id)) {,      await this.database.setWhatsAppProjectSession({ instanceId: params.instanceId, senderJid: params.chatJid, projectId: null, state: 'needs_project', lastIntent: params.content });,      const unavailable = 'Esse projeto ainda não está habilitado nesta conexão do WhatsApp. ' + buildProjectSelectionMessage(projects);,      await this.provider.sendMessage({ instanceId: params.instanceId, to: params.chatJid, type: 'text', text: unavailable }).catch(() => undefined);,      return null;,    },    const routing = resolveInboundProject({ message: params.content, projects, activeProjectId: activeContextProjectId });
     if (!routing.project) {
+      await this.database.setWhatsAppProjectSession({ instanceId: params.instanceId, senderJid: params.chatJid, projectId: null, state: 'needs_project', lastIntent: params.content });
       const clarification = routing.reason === 'ambiguous'
         ? 'Identifiquei mais de um projeto possível.\n' + buildProjectSelectionMessage(routing.candidates)
         : buildProjectSelectionMessage(projects);
@@ -356,6 +355,7 @@ export class CrmOrchestrator {
       return null;
     }
     const projectId = routing.project.id;
+    await this.database.setWhatsAppProjectSession({ instanceId: params.instanceId, senderJid: params.chatJid, projectId, state: 'active', lastIntent: params.content });
     const contact = await this.database.findOrCreateContactByIdentity({
       projectId,
       instanceId: params.instanceId,
