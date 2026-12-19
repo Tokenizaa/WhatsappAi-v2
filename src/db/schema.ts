@@ -30,7 +30,9 @@ export const projects = pgTable('projects', {
   status: text('status').notNull().default('active'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-});
+}, (table) => ({
+  statusCheck: check('projects_status_check', sql`${table.status} IN ('active', 'archived')`),
+}));
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -46,7 +48,7 @@ export const users = pgTable('users', {
 });
 
 export const instances = pgTable('instances', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
@@ -73,7 +75,7 @@ export const instances = pgTable('instances', {
 });
 
 export const contacts = pgTable('contacts', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   phone: text('phone').notNull(),
@@ -93,7 +95,7 @@ export const contacts = pgTable('contacts', {
 });
 
 export const conversations = pgTable('conversations', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),
   contactId: text('contact_id').notNull(),
@@ -117,7 +119,7 @@ export const conversations = pgTable('conversations', {
 });
 
 export const messages = pgTable('messages', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   conversationId: text('conversation_id').notNull(),
   instanceId: text('instance_id').notNull(),
@@ -143,7 +145,7 @@ export const messages = pgTable('messages', {
 });
 
 export const pipelines = pgTable('pipelines', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   isDefault: boolean('is_default').notNull().default(false),
@@ -151,7 +153,7 @@ export const pipelines = pgTable('pipelines', {
 });
 
 export const leads = pgTable('leads', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   contactId: text('contact_id').notNull(),
@@ -176,7 +178,7 @@ export const leads = pgTable('leads', {
 });
 
 export const automations = pgTable('automations', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
@@ -190,14 +192,14 @@ export const automations = pgTable('automations', {
 });
 
 export const chatbotConfigs = pgTable('chatbot_configs', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   config: jsonb('config').$type<ChatbotConfig>().notNull(),
   updatedAt: text('updated_at').notNull(),
 });
 
 export const webhooks = pgTable('webhooks', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   url: text('url').notNull(),
   description: text('description').notNull().default(''),
@@ -211,7 +213,7 @@ export const webhooks = pgTable('webhooks', {
 });
 
 export const webhookLogs = pgTable('webhook_logs', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   webhookId: text('webhook_id').notNull(),
   url: text('url').notNull(),
@@ -245,7 +247,7 @@ export const systemLogs = pgTable('system_logs', {
 });
 
 export const products = pgTable('products', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   price: doublePrecision('price').notNull(),
@@ -259,7 +261,7 @@ export const products = pgTable('products', {
 });
 
 export const campaigns = pgTable('campaigns', {
-  projectId: text('project_id').notNull().default('whatsbot'),
+  projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   message: text('message').notNull(),
@@ -278,8 +280,8 @@ export const campaigns = pgTable('campaigns', {
 export const waProviderMessages = pgTable(
   'wa_provider_messages',
   {
-    projectId: text('project_id').notNull().default('whatsbot'),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
     providerMessageId: text('provider_message_id').notNull(),
@@ -300,7 +302,7 @@ export const waProviderMessages = pgTable(
 export const waAuthStates = pgTable(
   'wa_auth_states',
   {
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
 
     id: serial('id').primaryKey(),
     instanceId: text('instance_id').notNull(),
@@ -317,7 +319,7 @@ export const waAuthStates = pgTable(
 );
 
 export const waMediaFiles = pgTable('wa_media_files', {
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),
   messageId: text('message_id'),
@@ -343,7 +345,7 @@ export const whatsbotAgents = pgTable(
   'whatsbot_agents',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     name: text('name').notNull(),
     title: text('title').notNull(),
     role: text('role').notNull(),
@@ -393,7 +395,7 @@ export const whatsbotAgentTasks = pgTable(
   'whatsbot_agent_tasks',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     status: text('status').notNull().default('todo'),
@@ -447,7 +449,7 @@ export const whatsbotAgentRuns = pgTable(
   'whatsbot_agent_runs',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     taskId: text('task_id')
       .notNull()
       .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
@@ -486,7 +488,7 @@ export const whatsbotAgentApprovals = pgTable(
   'whatsbot_agent_approvals',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     type: text('type').notNull(),
     title: text('title').notNull(),
     summary: text('summary').notNull().default(''),
@@ -521,7 +523,7 @@ export const whatsbotAgentActivity = pgTable(
   'whatsbot_agent_activity',
   {
     id: bigint('id', { mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     agentId: text('agent_id').references(() => whatsbotAgents.id, { onDelete: 'set null' }),
     taskId: text('task_id').references(() => whatsbotAgentTasks.id, { onDelete: 'set null' }),
     runId: text('run_id').references(() => whatsbotAgentRuns.id, { onDelete: 'set null' }),
@@ -539,7 +541,7 @@ export const whatsbotAgentDocuments = pgTable(
   'whatsbot_agent_documents',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     agentId: text('agent_id')
       .notNull()
       .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
@@ -569,7 +571,7 @@ export const whatsbotAgentSkills = pgTable(
   'whatsbot_agent_skills',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     description: text('description').notNull(),
@@ -594,7 +596,7 @@ export const whatsbotAgentSkillBindings = pgTable(
   'whatsbot_agent_skill_bindings',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     agentId: text('agent_id')
       .notNull()
       .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
@@ -618,7 +620,7 @@ export const whatsbotAgentMemory = pgTable(
   'whatsbot_agent_memory',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     agentId: text('agent_id')
       .notNull()
       .references(() => whatsbotAgents.id, { onDelete: 'cascade' }),
@@ -651,7 +653,7 @@ export const whatsbotAgentTaskDependencies = pgTable(
   'whatsbot_agent_task_dependencies',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     taskId: text('task_id')
       .notNull()
       .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
@@ -672,7 +674,7 @@ export const whatsbotAgentTaskComments = pgTable(
   'whatsbot_agent_task_comments',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     taskId: text('task_id')
       .notNull()
       .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
@@ -707,7 +709,7 @@ export const whatsbotAgentDeliverables = pgTable(
   'whatsbot_agent_deliverables',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     taskId: text('task_id')
       .notNull()
       .references(() => whatsbotAgentTasks.id, { onDelete: 'cascade' }),
@@ -758,7 +760,7 @@ export const dbAdminAuditLogs = pgTable(
   'db_admin_audit_logs',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     action: text('action').notNull(),
     actorUid: text('actor_uid'),
     actorEmail: text('actor_email'),
@@ -785,7 +787,7 @@ export const dbBackupRecords = pgTable(
   'db_backup_records',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id').notNull().default('whatsbot'),
+    projectId: text('project_id').notNull().default('whatsbot').references(() => projects.id),
     backupRef: text('backup_ref').notNull(),
     backupType: text('backup_type').notNull().default('manual'),
     status: text('status').notNull().default('declared_unverified'),
