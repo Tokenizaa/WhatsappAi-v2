@@ -815,7 +815,7 @@ export async function getMigrationsOverview() {
   };
 }
 
-export async function generateMigrationPlan(actor?: AuditActor, selectedMigrationNames?: string[]) {
+export async function generateMigrationPlan(actor: AuditActor | undefined, selectedMigrationNames: string[]) {
   const startedAt = Date.now();
   const overview = await getMigrationsOverview();
   const allPendingItems = overview.items.filter((i) => i.status === 'pending');
@@ -892,7 +892,7 @@ export async function applyPendingMigrations(params: {
   backupRef?: string;
   confirmProduction?: boolean;
   confirmDestructive?: boolean;
-  selectedMigrationNames?: string[];
+  selectedMigrationNames: string[];
 }) {
   const startedAt = Date.now();
   const executionId = `mig-${crypto.randomUUID()}`;
