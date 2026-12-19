@@ -187,6 +187,8 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     if (!authState.isAuthenticated) return;
 
+    // Keep agent health independent from CRM endpoints, even if one of them fails.
+    void refreshAgentData();
     try {
       setDataError(null);
       const [
@@ -230,8 +232,6 @@ export default function App() {
       setProducts(prods);
       setCampaigns(camps);
 
-      // Supplementary agent endpoints report their own loading/error states.
-      void refreshAgentData();
     } catch (err) {
       console.error('[App] Failed to load data:', err);
       const message = err instanceof Error ? err.message : 'Falha ao carregar dados.';
