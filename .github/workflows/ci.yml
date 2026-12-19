@@ -27,9 +27,9 @@ jobs:
         run: npm install --include=dev --no-audit --no-fund
       - name: Validate migration files
         run: npm run db:migrate:check
-      - name: Unit tests
-        run: npm test
       - name: TypeScript
         run: npm run lint
       - name: Production build
         run: npm run build
+      - name: Unit tests
+        run: npm test
