@@ -432,6 +432,17 @@ export const api = {
     });
   },
 
+  async getAllInstances(): Promise<WhatsAppInstance[]> {
+    return apiFetch('/api/instances/all');
+  },
+
+  async getWhatsAppProjectChannels(instanceId: string): Promise<Array<{ projectId: string; enabled: boolean; isDefault: boolean; routingAliases: string[]; routingKeywords: string[]; routingPriority: number }>> {
+    return apiFetch(`/api/instances/${encodeURIComponent(instanceId)}/projects`);
+  },
+
+  async updateWhatsAppProjectChannel(instanceId: string, data: { projectId: string; enabled: boolean; isDefault?: boolean; routingAliases?: string[]; routingKeywords?: string[]; routingPriority?: number }): Promise<any> {
+    return apiFetch(`/api/instances/${encodeURIComponent(instanceId)}/projects`, { method: 'PUT', body: JSON.stringify(data) });
+  },
   async getWhatsAppCustomerAgents(projectId = 'whatsbot'): Promise<Array<{ id: string; agentId: string; name: string; title: string; channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist'; enabled: boolean; intentKeywords: string[]; priority: number }>> {
     return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/customer-agents`);
   },

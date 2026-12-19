@@ -578,6 +578,15 @@ export class PostgresRepository {
   }
 
   // --- Instances ---
+
+  async getAllInstances(): Promise<WhatsAppInstance[]> {
+    try {
+      const rows = await db.select().from(instances).orderBy(desc(instances.createdAt));
+      return rows.map(mapInstanceRow);
+    } catch (error) {
+      wrapDbError('getAllInstances failed', error);
+    }
+  }
   async getInstances(projectId = 'whatsbot'): Promise<WhatsAppInstance[]> {
     try {
       const rows = await db.select({ instance: instances }).from(instances)

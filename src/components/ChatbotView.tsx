@@ -16,6 +16,21 @@ import {
 import { ChatbotConfig } from '../types';
 import { api } from '../services/api';
 
+interface ProjectChannelBinding {
+  projectId: string;
+  enabled: boolean;
+  isDefault: boolean;
+  routingAliases: string[];
+  routingKeywords: string[];
+  routingPriority: number;
+}
+
+interface ChannelDraft {
+  enabled: boolean;
+  aliases: string;
+  keywords: string;
+}
+
 interface CustomerAgentConfig {
   id: string;
   agentId: string;
@@ -40,6 +55,10 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
   const [agentKeywordDrafts, setAgentKeywordDrafts] = useState<Record<string, string>>({});
   const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
   const [agentSaveMessage, setAgentSaveMessage] = useState('');
+  const [channelInstances, setChannelInstances] = useState<Array<{ id: string; name: string; phone?: string | null; status: string }>>([]);
+  const [channelDrafts, setChannelDrafts] = useState<Record<string, ChannelDraft>>({});
+  const [channelSavingId, setChannelSavingId] = useState<string | null>(null);
+  const [channelSaveMessage, setChannelSaveMessage] = useState('');
 
   useEffect(() => {
     api.getChatbot(projectId).then(cfg => setConfig(cfg));
@@ -49,6 +68,19 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
     }).catch(err => {
       console.error('Failed to load project customer agents:', err);
       setCustomerAgents([]);
+    });
+    api.getAllInstances().then(async instances => {
+      setChannelInstances(instances);
+      const configs = await Promise.all(instances.map(async instance => ({ instanceId: instance.id, bindings: await api.getWhatsAppProjectChannels(instance.id) })));
+      const drafts: Record<string, ChannelDraft> = {};
+      for (const item of configs) {
+        const binding = item.bindings.find(entry => entry.projectId === projectId);
+        drafts[item.instanceId] = { enabled: binding?.enabled ?? false, aliases: binding?.routingAliases.join(', ') ?? '', keywords: binding?.routingKeywords.join(', ') ?? '' };
+      }
+      setChannelDrafts(drafts);
+    }).catch(err => {
+      console.error('Failed to load shared WhatsApp channels:', err);
+      setChannelInstances([]);
     });
   }, [projectId]);
 
@@ -70,6 +102,27 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
     }
   };
 
+  const handleSaveChannelBinding = async (instanceId: string) => {
+    const draft = channelDrafts[instanceId];
+    if (!draft) return;
+    setChannelSavingId(instanceId);
+    setChannelSaveMessage('');
+    try {
+      const existing = (await api.getWhatsAppProjectChannels(instanceId)).find(binding => binding.projectId === projectId);
+      await api.updateWhatsAppProjectChannel(instanceId, {
+        projectId, enabled: draft.enabled, isDefault: existing?.isDefault ?? false,
+        routingAliases: draft.aliases.split(',').map(value => value.trim()).filter(Boolean),
+        routingKeywords: draft.keywords.split(',').map(value => value.trim()).filter(Boolean),
+        routingPriority: existing?.routingPriority ?? 100,
+      });
+      setChannelSaveMessage('Vínculo do canal atualizado.');
+    } catch (error) {
+      console.error('Failed to save shared WhatsApp channel:', error);
+      setChannelSaveMessage('Não foi possível atualizar o vínculo do canal.');
+    } finally {
+      setChannelSavingId(null);
+    }
+  };
   const handleSaveCustomerAgent = async (agent: CustomerAgentConfig) => {
     setAgentSavingId(agent.agentId);
     setAgentSaveMessage('');
@@ -331,6 +384,45 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
         </div>
       </div>
 
+      <section className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 className="text-sm font-bold text-white">Conexões WhatsApp compartilhadas</h2>
+          <p className="text-xs text-gray-400 mt-1">Habilite a mesma conexão para este projeto sem transferir a propriedade do número. Os aliases e palavras-chave ajudam a identificar a intenção antes de abrir o CRM.</p>
+        </div>
+        {channelInstances.length === 0 ? (
+          <p className="text-xs text-gray-500">Nenhuma conexão disponível para configuração. É necessário ter permissão de administração das instâncias.</p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {channelInstances.map(instance => {
+              const draft = channelDrafts[instance.id] || { enabled: false, aliases: '', keywords: '' };
+              return (
+                <div key={instance.id} className="rounded-xl bg-[#0F172A] border border-[#334155] p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-white">{instance.name}</p>
+                      <p className="text-[10px] text-gray-400">{instance.phone || 'Número não identificado'} · {instance.status}</p>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-gray-300">
+                      <input type="checkbox" checked={draft.enabled} onChange={event => setChannelDrafts(current => ({ ...current, [instance.id]: { ...draft, enabled: event.target.checked } }))} />
+                      Habilitar neste projeto
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <label className="text-[10px] text-gray-400">Aliases do projeto (vírgulas)</label>
+                    <input value={draft.aliases} onChange={event => setChannelDrafts(current => ({ ...current, [instance.id]: { ...draft, aliases: event.target.value } }))} className="w-full bg-[#111827] border border-[#334155] rounded-lg p-2 text-[11px] text-white" placeholder="Ex.: beleza, estética, salão" />
+                    <label className="text-[10px] text-gray-400">Palavras-chave de intenção (vírgulas)</label>
+                    <input value={draft.keywords} onChange={event => setChannelDrafts(current => ({ ...current, [instance.id]: { ...draft, keywords: event.target.value } }))} className="w-full bg-[#111827] border border-[#334155] rounded-lg p-2 text-[11px] text-white" placeholder="Ex.: consulta, procedimento, agendamento" />
+                  </div>
+                  <button onClick={() => handleSaveChannelBinding(instance.id)} disabled={channelSavingId === instance.id} className="w-full px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-semibold">
+                    {channelSavingId === instance.id ? 'Salvando...' : 'Salvar vínculo do canal'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {channelSaveMessage && <p className="text-[11px] text-emerald-300">{channelSaveMessage}</p>}
+      </section>
       <section className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 space-y-4">
         <div>
           <h2 className="text-sm font-bold text-white">Agentes de atendimento deste projeto</h2>

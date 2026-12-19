@@ -140,6 +140,13 @@ export function createWhatsAppApiRouter(deps: WhatsAppApiAdapterDeps): Router {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao desvincular projeto' });
     }
   });
+  router.get('/instances/all', requirePermission('instances', 'write'), async (_req, res) => {
+    try {
+      res.json(await db.getAllInstances());
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Falha ao listar conexões WhatsApp' });
+    }
+  });
   router.get('/instances', async (req, res) => {
     try {
       const requestedProjectId = typeof req.query.projectId === 'string' ? req.query.projectId : 'whatsbot';
