@@ -433,11 +433,11 @@ export const api = {
   },
 
   async getWhatsAppCustomerAgents(projectId = 'whatsbot'): Promise<Array<{ id: string; agentId: string; name: string; title: string; channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist'; enabled: boolean; intentKeywords: string[]; priority: number }>> {
-    return apiFetch(`/api/whatsapp/projects/${encodeURIComponent(projectId)}/customer-agents`);
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/customer-agents`);
   },
 
   async updateWhatsAppCustomerAgent(projectId: string, agentId: string, data: { enabled?: boolean; channelRole?: string; intentKeywords?: string[]; priority?: number }): Promise<any> {
-    return apiFetch(`/api/whatsapp/projects/${encodeURIComponent(projectId)}/customer-agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: JSON.stringify(data) });
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/customer-agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: JSON.stringify(data) });
   },
   async getAiCopilotSuggestion(message: string, prompt?: string): Promise<string> {
     const data = await apiFetch<{ suggestion: string }>('/api/ai/suggest', {
