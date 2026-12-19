@@ -184,6 +184,7 @@ export const DatabaseAdminView: React.FC = () => {
     try {
       const data = await api.getDbMigrations();
       setMigrations(data);
+      setMigrationPlan(null);
       setSelectedMigrationNames((current) =>
         current.filter((name) => data.items?.some((item: any) => item.name === name && item.status === 'pending')),
       );
