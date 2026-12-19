@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Database,
   Download,
   ExternalLink,
@@ -118,6 +120,7 @@ function backupStatusLabel(status: string): string {
 
 export const DatabaseAdminView: React.FC = () => {
   const [tab, setTab] = useState<DbTab>('overview');
+  const [expandedMenuGroups, setExpandedMenuGroups] = useState<string[]>(['main', 'governance', 'access', 'operations']);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -132,6 +135,7 @@ export const DatabaseAdminView: React.FC = () => {
   const [migrations, setMigrations] = useState<any | null>(null);
   const [migrationPlan, setMigrationPlan] = useState<any | null>(null);
   const [selectedMigration, setSelectedMigration] = useState<any | null>(null);
+  const [selectedMigrationNames, setSelectedMigrationNames] = useState<string[]>([]);
   const [backupConfirmed, setBackupConfirmed] = useState(false);
   const [backupRef, setBackupRef] = useState('');
   const [confirmProduction, setConfirmProduction] = useState(false);
@@ -178,7 +182,11 @@ export const DatabaseAdminView: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      setMigrations(await api.getDbMigrations());
+      const data = await api.getDbMigrations();
+      setMigrations(data);
+      setSelectedMigrationNames((current) =>
+        current.filter((name) => data.items?.some((item: any) => item.name === name && item.status === 'pending')),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Falha ao listar migrações.');
     } finally {
@@ -274,7 +282,12 @@ export const DatabaseAdminView: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      const plan = await api.generateDbMigrationPlan();
+      if (selectedMigrationNames.length === 0) {
+        setError('Selecione ao menos uma migração pendente para preparar a aplicação.');
+        setBusy(false);
+        return;
+      }
+      const plan = await api.generateDbMigrationPlan(selectedMigrationNames);
       setMigrationPlan(plan);
       setNotice('Plano de migração gerado com análise de impacto.');
     } catch (e) {
@@ -289,7 +302,9 @@ export const DatabaseAdminView: React.FC = () => {
     setError('');
     setNotice('');
     try {
+      if (selectedMigrationNames.length === 0) throw new Error('Selecione ao menos uma migração pendente.');
       const res = await api.applyDbMigrations({
+        selectedMigrationNames,
         backupConfirmed,
         backupRef: backupRef.trim(),
         confirmProduction,
@@ -391,14 +406,49 @@ export const DatabaseAdminView: React.FC = () => {
     t.name.toLowerCase().includes(tableSearch.trim().toLowerCase()),
   );
 
-  const tabs: Array<{ id: DbTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'overview', label: 'Visão Geral', icon: Database },
-    { id: 'diagnostics', label: 'Diagnóstico', icon: ShieldCheck },
-    { id: 'migrations', label: 'Migrações', icon: GitBranch },
-    { id: 'permissions', label: 'Conexão e Permissões', icon: Lock },
-    { id: 'explorer', label: 'Explorador SQL', icon: Terminal },
-    { id: 'backups', label: 'Backups', icon: HardDrive },
-    { id: 'monitoring', label: 'Monitoramento e Auditoria', icon: Activity },
+  const pendingMigrationNames: string[] = (migrations?.items || [])
+    .filter((item: any) => item.status === 'pending')
+    .map((item: any) => item.name);
+
+  const handleToggleMigration = (name: string, checked: boolean) => {
+    const index = pendingMigrationNames.indexOf(name);
+    if (index < 0) return;
+    // A seleção sempre é um prefixo contínuo: nenhuma migração pode pular uma anterior.
+    setSelectedMigrationNames(checked
+      ? pendingMigrationNames.slice(0, index + 1)
+      : pendingMigrationNames.slice(0, index));
+    setMigrationPlan(null);
+    setBackupConfirmed(false);
+    setConfirmDestructive(false);
+  };
+
+  const handleSelectAllPending = () => {
+    setSelectedMigrationNames((current) =>
+      current.length === pendingMigrationNames.length ? [] : [...pendingMigrationNames],
+    );
+    setMigrationPlan(null);
+    setBackupConfirmed(false);
+    setConfirmDestructive(false);
+  };
+
+  const navGroups: Array<{
+    id: string;
+    label: string;
+    items: Array<{ id: DbTab; label: string; icon: React.ComponentType<{ className?: string }> }>;
+  }> = [
+    { id: 'main', label: 'Painel', items: [{ id: 'overview', label: 'Visão geral', icon: Database }] },
+    { id: 'governance', label: 'Governança', items: [
+      { id: 'diagnostics', label: 'Diagnóstico', icon: ShieldCheck },
+      { id: 'migrations', label: 'Migrações', icon: GitBranch },
+    ] },
+    { id: 'access', label: 'Administração', items: [
+      { id: 'permissions', label: 'Conexão e permissões', icon: Lock },
+      { id: 'explorer', label: 'Explorador SQL', icon: Terminal },
+    ] },
+    { id: 'operations', label: 'Operação', items: [
+      { id: 'backups', label: 'Backups', icon: HardDrive },
+      { id: 'monitoring', label: 'Monitoramento e auditoria', icon: Activity },
+    ] },
   ];
 
   return (
@@ -474,27 +524,63 @@ export const DatabaseAdminView: React.FC = () => {
           </div>
         )}
 
-        <nav className="flex flex-wrap gap-1 border-b border-zinc-800">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'border-emerald-400 text-white'
-                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-emerald-400' : 'text-zinc-500'}`} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] gap-5 items-start">
+          <aside className="rounded-xl border border-zinc-800 bg-[#111113] p-3 lg:sticky lg:top-4">
+            <div className="px-2 pb-3 mb-2 border-b border-zinc-800">
+              <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-500 font-semibold">Navegação</p>
+              <p className="text-sm font-semibold text-zinc-100 mt-1">Banco de Dados</p>
+            </div>
+            <nav aria-label="Navegação do módulo Banco de Dados" className="space-y-3">
+              {navGroups.map((group) => {
+                const expanded = expandedMenuGroups.includes(group.id);
+                return (
+                  <div key={group.id}>
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedMenuGroups((current) =>
+                        expanded ? current.filter((id) => id !== group.id) : [...current, group.id],
+                      )}
+                      className="w-full flex items-center justify-between px-2 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-zinc-500 hover:text-zinc-200"
+                    >
+                      {group.label}
+                      {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    </button>
+                    {expanded && (
+                      <div className="mt-1 ml-1 pl-2 border-l border-zinc-800 space-y-1">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = tab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setTab(item.id)}
+                              aria-current={active ? 'page' : undefined}
+                              className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                                active
+                                  ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
+                                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 border border-transparent'
+                              }`}
+                            >
+                              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                              <span className="min-w-0 truncate">{item.label}</span>
+                              {item.id === 'migrations' && pendingMigrationNames.length > 0 && (
+                                <span className="ml-auto rounded-full bg-amber-500/15 text-amber-300 px-1.5 py-0.5 text-[10px] tabular-nums">
+                                  {pendingMigrationNames.length}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
+          </aside>
+          <div className="min-w-0 space-y-5">
 
         {/* OVERVIEW */}
         {tab === 'overview' && (
@@ -1474,6 +1560,9 @@ export const DatabaseAdminView: React.FC = () => {
             </div>
           </section>
         )}
+
+          </div>
+        </div>
 
         {/* MIGRATION SQL MODAL */}
         {selectedMigration && (
