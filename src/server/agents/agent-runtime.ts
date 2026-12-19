@@ -799,6 +799,31 @@ export async function runAgentHeartbeatCycle(
     );
     summary.unlockedDependencies = unlockQ.rowCount || 0;
 
+    // Recover orphaned in-progress tasks when the process died after claiming but before
+    // persisting a running execution, or when a manager missed the child-completion wake.
+    // Do not wake managers while any child still requires execution or approval.
+    await client.query(
+      `UPDATE public.whatsbot_agent_tasks t
+       SET status = 'queued',
+           wake_requested_at = NOW(),
+           blocked_reason = 'Retomada automática: tarefa sem execução ativa e sem subtarefas pendentes.',
+           updated_at = NOW()
+       WHERE t.project_id = $1
+         AND t.status = 'in_progress'
+         AND t.started_at < NOW() - INTERVAL '5 minutes'
+         AND NOT EXISTS (
+           SELECT 1 FROM public.whatsbot_agent_runs r
+           WHERE r.task_id = t.id AND r.project_id = $1 AND r.status = 'running'
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM public.whatsbot_agent_tasks child
+           WHERE child.project_id = $1
+             AND child.parent_task_id = t.id
+             AND child.status IN ('todo', 'queued', 'in_progress', 'awaiting_approval')
+         )`,
+      [projectId],
+    );
+
     // 3. Select due tasks: explicit wake_requested_at, due retries, manager tasks ready for consolidation, or periodic heartbeat agents
     const dueQ = await client.query<{ task_id: string; trigger_type: RunTriggerType }>(
       `SELECT DISTINCT ON (t.id) t.id AS task_id,
