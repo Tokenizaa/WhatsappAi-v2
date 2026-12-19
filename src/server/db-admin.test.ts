@@ -7,6 +7,7 @@ import {
   csvEscapeCell,
   extractSqlImpact,
   sha256Hex,
+  selectPendingMigrationPrefix,
   validateMigrationLedger,
   validateReadOnlySql,
   verifyBackupReferenceAgainstList,
@@ -131,6 +132,25 @@ test('validateMigrationLedger: detects pending, duplicate prefixes, missing file
   );
   assert.equal(outOfOrder.valid, false);
   assert.ok(outOfOrder.errors.some((e) => e.code === 'OUT_OF_ORDER'));
+});
+
+test('selectPendingMigrationPrefix: accepts only a contiguous ordered prefix of pending migrations', () => {
+  const pending = [
+    makeLocal('0016_first.sql', 'CREATE TABLE first_table(id INT);'),
+    makeLocal('0017_second.sql', 'CREATE TABLE second_table(id INT);'),
+    makeLocal('0018_third.sql', 'CREATE TABLE third_table(id INT);'),
+  ];
+
+  assert.deepEqual(
+    selectPendingMigrationPrefix(pending, ['0016_first.sql', '0017_second.sql']).map((m) => m.name),
+    ['0016_first.sql', '0017_second.sql'],
+  );
+  assert.deepEqual(selectPendingMigrationPrefix(pending).map((m) => m.name), pending.map((m) => m.name));
+  assert.throws(() => selectPendingMigrationPrefix(pending, []), /Selecione ao menos uma/);
+  assert.throws(() => selectPendingMigrationPrefix(pending, ['0017_second.sql']), /fora de ordem/);
+  assert.throws(() => selectPendingMigrationPrefix(pending, ['0016_first.sql', '0018_third.sql']), /fora de ordem/);
+  assert.throws(() => selectPendingMigrationPrefix(pending, ['0016_first.sql', '0016_first.sql']), /duplicados/);
+  assert.throws(() => selectPendingMigrationPrefix(pending, ['0099_unknown.sql']), /fora de ordem/);
 });
 
 test('compareSchemaExpectations: identifies missing tables, missing columns, type mismatches, and extra tables', () => {
