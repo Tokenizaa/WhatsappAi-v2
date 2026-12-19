@@ -16,6 +16,17 @@ import {
 import { ChatbotConfig } from '../types';
 import { api } from '../services/api';
 
+interface CustomerAgentConfig {
+  id: string;
+  agentId: string;
+  name: string;
+  title: string;
+  channelRole: 'frontdesk' | 'sales' | 'support' | 'specialist';
+  enabled: boolean;
+  intentKeywords: string[];
+  priority: number;
+}
+
 interface ChatbotViewProps {
   projectId?: string;
   onRefresh: () => void;
@@ -25,9 +36,20 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
   const [config, setConfig] = useState<ChatbotConfig | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [customerAgents, setCustomerAgents] = useState<CustomerAgentConfig[]>([]);
+  const [agentKeywordDrafts, setAgentKeywordDrafts] = useState<Record<string, string>>({});
+  const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
+  const [agentSaveMessage, setAgentSaveMessage] = useState('');
 
   useEffect(() => {
     api.getChatbot(projectId).then(cfg => setConfig(cfg));
+    api.getWhatsAppCustomerAgents(projectId).then(agents => {
+      setCustomerAgents(agents);
+      setAgentKeywordDrafts(Object.fromEntries(agents.map(agent => [agent.agentId, agent.intentKeywords.join(', ')])));
+    }).catch(err => {
+      console.error('Failed to load project customer agents:', err);
+      setCustomerAgents([]);
+    });
   }, [projectId]);
 
   if (!config) {
@@ -48,6 +70,21 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
     }
   };
 
+  const handleSaveCustomerAgent = async (agent: CustomerAgentConfig) => {
+    setAgentSavingId(agent.agentId);
+    setAgentSaveMessage('');
+    try {
+      const intentKeywords = (agentKeywordDrafts[agent.agentId] || '').split(',').map(value => value.trim()).filter(Boolean);
+      await api.updateWhatsAppCustomerAgent(projectId, agent.agentId, { enabled: agent.enabled, channelRole: agent.channelRole, intentKeywords, priority: agent.priority });
+      setCustomerAgents(await api.getWhatsAppCustomerAgents(projectId));
+      setAgentSaveMessage('Configuração dos agentes atualizada.');
+    } catch (error) {
+      console.error('Failed to update customer agent:', error);
+      setAgentSaveMessage('Não foi possível salvar a configuração do agente.');
+    } finally {
+      setAgentSavingId(null);
+    }
+  };
   const handleAddMenuOption = () => {
     const nextKey = (config.menuOptions.length + 1).toString();
     setConfig({
@@ -293,6 +330,41 @@ export const ChatbotView: React.FC<ChatbotViewProps> = ({ projectId = 'whatsbot'
           </div>
         </div>
       </div>
+
+      <section className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 className="text-sm font-bold text-white">Agentes de atendimento deste projeto</h2>
+          <p className="text-xs text-gray-400 mt-1">Recepção identifica a intenção; Vendas e Suporte assumem conforme as palavras-chave. Cada agente usa somente o contexto e os dados deste projeto.</p>
+        </div>
+        {customerAgents.length === 0 ? (
+          <p className="text-xs text-gray-500">Nenhum agente de atendimento foi provisionado para este projeto. Verifique a migração da etapa 3.</p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            {customerAgents.map(agent => (
+              <div key={agent.agentId} className="rounded-xl bg-[#0F172A] border border-[#334155] p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold text-white">{agent.name}</p>
+                    <p className="text-[11px] text-gray-400">{agent.title}</p>
+                    <p className="text-[10px] text-indigo-300 mt-1">{agent.channelRole === 'frontdesk' ? 'Recepção e triagem' : agent.channelRole === 'sales' ? 'Comercial e vendas' : agent.channelRole === 'support' ? 'Suporte e sucesso do cliente' : 'Especialista'}</p>
+                  </div>
+                  <button onClick={() => setCustomerAgents(current => current.map(item => item.agentId === agent.agentId ? { ...item, enabled: !item.enabled } : item))} className={agent.enabled ? 'text-emerald-400' : 'text-gray-600'} aria-label={agent.enabled ? 'Desativar agente' : 'Ativar agente'}>
+                    {agent.enabled ? <ToggleRight className="w-7 h-7" /> : <ToggleLeft className="w-7 h-7" />}
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-400 mb-1">Palavras-chave de encaminhamento (separadas por vírgula)</label>
+                  <textarea rows={3} value={agentKeywordDrafts[agent.agentId] ?? agent.intentKeywords.join(', ')} onChange={event => setAgentKeywordDrafts(current => ({ ...current, [agent.agentId]: event.target.value }))} className="w-full bg-[#111827] border border-[#334155] rounded-lg p-2 text-[11px] text-white resize-y" placeholder="Ex.: preço, orçamento, contratar" />
+                </div>
+                <button onClick={() => handleSaveCustomerAgent(agent)} disabled={agentSavingId === agent.agentId} className="w-full px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-semibold">
+                  {agentSavingId === agent.agentId ? 'Salvando...' : 'Salvar agente'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {agentSaveMessage && <p className="text-[11px] text-emerald-300">{agentSaveMessage}</p>}
+      </section>
     </div>
   );
 };

@@ -580,8 +580,11 @@ export class PostgresRepository {
   // --- Instances ---
   async getInstances(projectId = 'whatsbot'): Promise<WhatsAppInstance[]> {
     try {
-      const rows = await db.select().from(instances).where(eq(instances.projectId, projectId)).orderBy(desc(instances.createdAt));
-      return rows.map(mapInstanceRow);
+      const rows = await db.select({ instance: instances }).from(instances)
+        .leftJoin(whatsappProjectChannels, and(eq(whatsappProjectChannels.instanceId, instances.id), eq(whatsappProjectChannels.projectId, projectId), eq(whatsappProjectChannels.enabled, true)))
+        .where(or(eq(instances.projectId, projectId), eq(whatsappProjectChannels.projectId, projectId)))
+        .orderBy(desc(instances.createdAt));
+      return rows.map((row) => mapInstanceRow(row.instance));
     } catch (error) {
       wrapDbError('getInstances failed', error);
     }
@@ -589,8 +592,15 @@ export class PostgresRepository {
 
   async getInstance(id: string, projectId?: string): Promise<WhatsAppInstance | undefined> {
     try {
-      const rows = await db.select().from(instances).where(projectId ? and(eq(instances.id, id), eq(instances.projectId, projectId)) : eq(instances.id, id)).limit(1);
-      return rows[0] ? mapInstanceRow(rows[0]) : undefined;
+      if (!projectId) {
+        const rows = await db.select().from(instances).where(eq(instances.id, id)).limit(1);
+        return rows[0] ? mapInstanceRow(rows[0]) : undefined;
+      }
+      const rows = await db.select({ instance: instances }).from(instances)
+        .leftJoin(whatsappProjectChannels, and(eq(whatsappProjectChannels.instanceId, instances.id), eq(whatsappProjectChannels.projectId, projectId), eq(whatsappProjectChannels.enabled, true)))
+        .where(and(eq(instances.id, id), or(eq(instances.projectId, projectId), eq(whatsappProjectChannels.projectId, projectId))))
+        .limit(1);
+      return rows[0]?.instance ? mapInstanceRow(rows[0].instance) : undefined;
     } catch (error) {
       wrapDbError('getInstance failed', error);
     }
@@ -639,6 +649,7 @@ export class PostgresRepository {
         })
         .returning();
 
+      await this.upsertWhatsAppProjectChannel({ instanceId: id, projectId: params.projectId || 'whatsbot', enabled: true, isDefault: true });
       await this.addLog('info', 'baileys', `Nova instância criada: ${trimmedName} (${id})`);
       return mapInstanceRow(inserted[0]);
     } catch (error) {
