@@ -211,6 +211,14 @@ test('API Adapter: exposes connect, pairing-code, status, restart, disconnect, a
   const legacyRes = await fetch(`${baseUrl}/api/instances/inst-api/confirm-pairing`, { method: 'POST' });
   assert.equal(legacyRes.status, 404);
 
+  // Chat sends must identify the exact conversation.
+  const missingConversation = await fetch(`${baseUrl}/api/messages/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instanceId: 'inst-api', to: '5511999998888', text: 'missing conversation' })
+  });
+  assert.equal(missingConversation.status, 400);
+
   // Sending message while disconnected returns HTTP 409
   const sendDisconnected = await fetch(`${baseUrl}/api/messages/send`, {
     method: 'POST',
@@ -254,6 +262,20 @@ test('API Adapter: exposes connect, pairing-code, status, restart, disconnect, a
     'creds.update': { me: sockets[0].user, registered: true } as any,
     'connection.update': { connection: 'open' }
   });
+
+  const wrongInstanceRes = await fetch(`${baseUrl}/api/messages/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversationId: 'conv-send-ok', instanceId: 'another-instance', to: '5511988887777', text: 'wrong instance' })
+  });
+  assert.equal(wrongInstanceRes.status, 409);
+
+  const wrongRecipientRes = await fetch(`${baseUrl}/api/messages/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversationId: 'conv-send-ok', instanceId: 'inst-api', to: '5511777776666', text: 'wrong recipient' })
+  });
+  assert.equal(wrongRecipientRes.status, 409);
 
   const invalidRecipientRes = await fetch(`${baseUrl}/api/messages/send`, {
     method: 'POST',
